@@ -118,6 +118,7 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--pi
 .dialog-content { display: grid; gap: .85rem; padding: clamp(.75rem, 3vw, 1.25rem); }
 .photo-dialog-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .75rem; }
 .photo-position { font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.photo-dialog button[aria-disabled="true"] { cursor: default; opacity: .62; }
 .dialog-content img { width: 100%; max-height: 65dvh; object-fit: contain; border-radius: .4rem; background: var(--paper); }
 .photo-caption { white-space: pre-wrap; overflow-wrap: anywhere; }
 
