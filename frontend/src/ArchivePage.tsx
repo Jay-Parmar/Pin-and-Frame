@@ -40,6 +40,10 @@ interface GalleryProps {
   onClose: () => void
 }
 
+function photoOffset(page: number, data: PageResult<Photo>) {
+  return data.next ? (page - 1) * data.results.length : data.count - data.results.length
+}
+
 function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose }: GalleryProps) {
   const query = new URLSearchParams(scope)
   query.set('page', String(page))
@@ -47,6 +51,7 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
   const gallery = useApi<PageResult<Photo>>(`places/${place.id}/photos/?${query}`)
   const [preview, setPreview] = useState<string | null>(null)
   const photos = gallery.data?.results ?? []
+  const offset = gallery.data ? photoOffset(page, gallery.data) : 0
   const previewIndex = photos.findIndex((photo) => photo.id === preview)
   const name = `${place.name} gallery`
 
@@ -74,7 +79,7 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
         <ul className="photo-grid">
           {photos.map((photo, index) => (
             <li key={photo.id}>
-              <button className="gallery-photo" onClick={() => setPreview(photo.id)} aria-label={`Open photo ${index + 1}, ${photoDate(photo)}`}>
+              <button className="gallery-photo" onClick={() => setPreview(photo.id)} aria-label={`Open photo ${offset + index + 1}, ${photoDate(photo)}`}>
                 <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt={photo.caption || ''} />
                 <span className="gallery-photo-icon"><Camera size={16} aria-hidden="true" /></span>
               </button>
@@ -84,9 +89,10 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
         </ul>
       )}
       {gallery.data && <Pagination page={page} next={gallery.data.next} previous={gallery.data.previous} onPage={onPage} />}
-      {previewIndex >= 0 && (
+      {gallery.data && previewIndex >= 0 && (
         <PhotoDialog
           photo={photos[previewIndex]}
+          position={{ current: offset + previewIndex + 1, total: gallery.data.count }}
           onClose={() => setPreview(null)}
           previous={previewIndex > 0 ? () => setPreview(photos[previewIndex - 1].id) : undefined}
           next={previewIndex < photos.length - 1 ? () => setPreview(photos[previewIndex + 1].id) : undefined}

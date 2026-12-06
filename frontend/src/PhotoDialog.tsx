@@ -5,11 +5,12 @@ import type { Photo } from './catalog'
 interface PhotoDialogProps {
   photo: Photo
   onClose: () => void
+  position?: { current: number; total: number }
   previous?: () => void
   next?: () => void
 }
 
-export function PhotoDialog({ photo, onClose, previous, next }: PhotoDialogProps) {
+export function PhotoDialog({ photo, onClose, position, previous, next }: PhotoDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -37,7 +38,10 @@ export function PhotoDialog({ photo, onClose, previous, next }: PhotoDialogProps
     >
       <div className="dialog-content">
         <div className="section-heading">
-          <p className="muted">{photoDate(photo)}</p>
+          <div className="photo-dialog-meta">
+            {position && <p className="photo-position" role="status">{position.current} of {position.total}</p>}
+            <p className="muted">{photoDate(photo)}</p>
+          </div>
           <button className="button" onClick={onClose} autoFocus>Close</button>
         </div>
         <img src={photo.display_url} alt={photo.caption || 'Travel photo'} />
