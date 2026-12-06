@@ -47,17 +47,47 @@ function TripForm({ trip, onSave }: { trip?: Trip; onSave: (trip: Trip) => void 
   )
 }
 
-function ImportInstructions({ trip }: { trip: Trip }) {
-  const [source, setSource] = useState('instagram')
-  const [status, setStatus] = useState('')
-  const sources: Record<string, string> = {
-    instagram: 'C:\\path\\to\\instagram-export.zip',
-    device: 'C:\\path\\to\\photos',
-    takeout: 'C:\\path\\to\\extracted-takeout',
-  }
-  const command = `.\\.venv\\Scripts\\python backend\\manage.py import_photos --source ${source} --trip ${trip.id} '${sources[source]}'`
+const importPaths = {
+  instagram: 'C:\\path\\to\\instagram-export.zip',
+  device: 'C:\\path\\to\\photos',
+  takeout: 'C:\\path\\to\\extracted-takeout',
+}
 
-  async function copyCommand() {
+type ImportSource = keyof typeof importPaths
+
+function invalidImportDate(value: string) {
+  if (!value) return false
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01') return true
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value
+}
+
+function ImportInstructions({ trip }: { trip: Trip }) {
+  const [source, setSource] = useState<ImportSource>('instagram')
+  const [status, setStatus] = useState('')
+  const [dates, setDates] = useState({ from: '', to: '' })
+  const { from, to } = dates
+  let dateError = ''
+  if (invalidImportDate(from) || invalidImportDate(to)) {
+    dateError = 'Enter valid dates with four-digit years.'
+  } else if (from && to && from > to) {
+    dateError = 'The start date must be on or before the end date.'
+  }
+  const command = [
+    `.\\.venv\\Scripts\\python backend\\manage.py import_photos --source ${source} --trip ${trip.id}`,
+    from && `--from-date ${from}`,
+    to && `--to-date ${to}`,
+    `'${importPaths[source]}'`,
+  ].filter(Boolean).join(' ')
+
+  function updateDates(from: string, to: string) {
+    setDates({ from, to })
+    setStatus('')
+  }
+
+  async function copyCommand(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (dateError) return
     try {
       await navigator.clipboard.writeText(command)
       setStatus('Command copied.')
@@ -69,22 +99,44 @@ function ImportInstructions({ trip }: { trip: Trip }) {
   return (
     <details className="trip-import workflow-disclosure">
       <summary>Import photos for this trip</summary>
-      <div className="form-stack">
+      <form className="form-stack" onSubmit={copyCommand}>
         <label>Photo source
-          <select value={source} onChange={(event) => { setSource(event.target.value); setStatus('') }}>
+          <select value={source} onChange={(event) => { setSource(event.target.value as ImportSource); setStatus('') }}>
             <option value="instagram">Instagram export</option>
             <option value="device">Phone photos</option>
             <option value="takeout">Google Takeout</option>
           </select>
         </label>
+        <fieldset className="form-stack workflow-import-dates" aria-describedby="import-date-help">
+          <legend>Date window (optional)</legend>
+          <p id="import-date-help" className="muted">
+            {source === 'instagram'
+              ? 'Instagram uses the date a post was published. Leave both dates blank to include all posts, including ones shared after the trip.'
+              : 'This source uses the available capture date. Leave both dates blank to include all dates.'}
+            {' '}Photos missing that date stay in review.
+          </p>
+          <div className="form-row">
+            <label>From date
+              <input type="date" min="0001-01-01" max="9999-12-31" value={from} onChange={(event) => updateDates(event.target.value, to)} />
+            </label>
+            <label>To date
+              <input type="date" min="0001-01-01" max="9999-12-31" value={to} onChange={(event) => updateDates(from, event.target.value)} />
+            </label>
+          </div>
+          <div className="actions">
+            <button type="button" className="button quiet" onClick={() => updateDates(trip.start_date, trip.end_date)}>Use trip dates</button>
+            <button type="button" className="button quiet" disabled={!from && !to} onClick={() => updateDates('', '')}>Clear dates</button>
+          </div>
+          {dateError && <p role="alert" className="error">{dateError}</p>}
+        </fieldset>
         <p className="muted">Run this from the repo folder with the actual file or folder path.</p>
-        <code className="command">{command}</code>
+        {!dateError && <code className="command">{command}</code>}
         <div className="actions">
-          <button className="button primary" onClick={copyCommand}>Copy command</button>
+          <button className="button primary" disabled={Boolean(dateError)}>Copy command</button>
           <a className="button quiet" href={`?view=imports&trip=${encodeURIComponent(trip.id)}`}>Review imports</a>
           {status && <span className="muted" role="status">{status}</span>}
         </div>
-      </div>
+      </form>
     </details>
   )
 }
