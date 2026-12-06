@@ -64,12 +64,22 @@ function stopOrderLines(stops: TravelMapProps['stops']) {
   return { type: 'MultiLineString', coordinates: segments } as const
 }
 
-function drawStopOrder(map: MapLibre, lines: ReturnType<typeof stopOrderLines>, enabled: boolean) {
-  const source = map.getSource<GeoJSONSource>(stopOrderId)
+function availableStopOrderId(map: MapLibre) {
+  let id = stopOrderId
+  let suffix = 2
+  while (map.getSource(id) || map.getLayer(id)) {
+    id = `${stopOrderId}-${suffix}`
+    suffix += 1
+  }
+  return id
+}
+
+function drawStopOrder(map: MapLibre, id: string, lines: ReturnType<typeof stopOrderLines>, enabled: boolean) {
+  const source = map.getSource<GeoJSONSource>(id)
   if (!enabled) {
     if (source) {
-      map.removeLayer(stopOrderId)
-      map.removeSource(stopOrderId)
+      map.removeLayer(id)
+      map.removeSource(id)
     }
     return
   }
@@ -78,11 +88,13 @@ function drawStopOrder(map: MapLibre, lines: ReturnType<typeof stopOrderLines>, 
     return
   }
 
-  map.addSource(stopOrderId, { type: 'geojson', data: lines })
-  const firstLabel = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+  map.addSource(id, { type: 'geojson', data: lines })
+  const layers = map.getStyle().layers
+  let layerIndex = layers.length
+  while (layerIndex > 0 && layers[layerIndex - 1].type === 'symbol') layerIndex -= 1
   map.addLayer({
-    id: stopOrderId,
-    source: stopOrderId,
+    id,
+    source: id,
     type: 'line',
     layout: { 'line-join': 'round', 'line-cap': 'round' },
     paint: {
@@ -91,7 +103,7 @@ function drawStopOrder(map: MapLibre, lines: ReturnType<typeof stopOrderLines>, 
       'line-opacity': .78,
       'line-dasharray': [2, 2],
     },
-  }, firstLabel)
+  }, layers[layerIndex]?.id)
 }
 
 function focusPoints(map: MapLibre, points: MapPoint[]) {
@@ -158,6 +170,7 @@ function tintBasemap(map: MapLibre) {
 export default function TravelMap({ points, stops, selected, onSelect, onPick }: TravelMapProps) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<MapLibre | null>(null)
+  const overlayId = useRef('')
   const refresh = useRef<(() => void) | null>(null)
   const options = useRef({ points, selected, onSelect, onPick })
   const clusterButton = useRef<HTMLButtonElement | null>(null)
@@ -173,7 +186,7 @@ export default function TravelMap({ points, stops, selected, onSelect, onPick }:
 
   useEffect(() => {
     const map = instance.current
-    if (status === 'ready' && map) drawStopOrder(map, stopLines, hasStopOrder && showStopOrder)
+    if (status === 'ready' && map) drawStopOrder(map, overlayId.current, stopLines, hasStopOrder && showStopOrder)
   }, [status, stopLines, hasStopOrder, showStopOrder])
 
   useEffect(() => {
@@ -274,6 +287,7 @@ export default function TravelMap({ points, stops, selected, onSelect, onPick }:
     map.on('load', () => {
       window.clearTimeout(timeout)
       tintBasemap(map)
+      overlayId.current = availableStopOrderId(map)
       setStatus('ready')
       redraw()
     })
