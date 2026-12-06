@@ -42,6 +42,20 @@ class CheckMediaTests(TestCase):
         self.assertIn(f"Photo {self.photo.pk} thumbnail: Unreadable WebP.", errors.getvalue())
         self.assertIn(f"Photo {self.photo.pk} display: Missing file.", errors.getvalue())
 
+    def test_reports_a_thumbnail_in_the_display_slot(self):
+        self.photo.width = 800
+        self.photo.height = 400
+        self.photo.save(update_fields=["width", "height"])
+        with Image.new("RGB", (400, 200), "green") as image:
+            image.save(self.root / self.photo.thumbnail_key)
+            image.save(self.root / self.photo.display_key)
+        errors = StringIO()
+
+        with self.assertRaisesMessage(CommandError, "1 of 2 photo copies need attention."):
+            call_command("check_media", stderr=errors)
+
+        self.assertIn(f"Photo {self.photo.pk} display: Invalid photo dimensions.", errors.getvalue())
+
     def test_reports_invalid_paths_without_printing_them(self):
         self.photo.thumbnail_key = "../outside.webp"
         self.photo.save(update_fields=["thumbnail_key"])
