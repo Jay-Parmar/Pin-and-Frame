@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from PIL import ExifTags, Image, ImageOps
 from pillow_heif import register_heif_opener
 
-from catalog.media import photo_path
+from catalog.media import DISPLAY_MAX_EDGE, THUMBNAIL_MAX_EDGE, photo_path
 
 from .sources import SourceError, coordinates
 
@@ -134,6 +134,6 @@ def write_media(image, thumbnail_key, display_key):
         has_alpha = "A" in oriented.getbands() or "transparency" in oriented.info
         with oriented.convert("RGBA" if has_alpha else "RGB") as pixels:
             pixels.info.clear()
-            write_variant(pixels, thumbnail_key, 400, 78)
-            write_variant(pixels, display_key, 2048, 86)
+            write_variant(pixels, thumbnail_key, THUMBNAIL_MAX_EDGE, 78)
+            write_variant(pixels, display_key, DISPLAY_MAX_EDGE, 86)
             return pixels.size

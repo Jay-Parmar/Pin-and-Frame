@@ -5,6 +5,10 @@ from django.core.exceptions import SuspiciousFileOperation
 from django.core.files.storage import default_storage
 
 
+THUMBNAIL_MAX_EDGE = 400
+DISPLAY_MAX_EDGE = 2048
+
+
 def photo_path(key):
     path = Path(default_storage.path(key))
     resolved = path.resolve()

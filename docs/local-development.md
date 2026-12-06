@@ -66,4 +66,10 @@ createdb -h 127.0.0.1 -U postgres -O pinframe pinframe_restore
 pg_restore -h 127.0.0.1 -U pinframe --no-owner --no-privileges -d pinframe_restore 'C:\backups\pinframe.dump'
 ```
 
-Set `POSTGRES_DB` to `pinframe_restore` and `PINFRAME_MEDIA_ROOT` to the copied media directory. Start Django and confirm you can see a trip and open one of its photos.
+Set `POSTGRES_DB` to `pinframe_restore` and `PINFRAME_MEDIA_ROOT` to the copied media directory. From the repository root, check that the restored catalog's thumbnail and display copies are present and readable.
+
+```powershell
+.\.venv\Scripts\python backend\manage.py check_media
+```
+
+The check lists any copies that need attention by photo ID and variant. Once it passes, start Django and open a photo from a restored trip.
