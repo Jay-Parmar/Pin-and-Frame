@@ -1,7 +1,8 @@
 import { LngLatBounds, Map as MapLibre, Marker, NavigationControl, setWorkerUrl } from 'maplibre-gl'
+import type { GeoJSONSource } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Coordinates, Place } from './catalog'
 import './map.css'
 
@@ -11,6 +12,7 @@ const defaultStyle = 'https://tiles.openfreemap.org/styles/positron'
 const mapStyle = import.meta.env.VITE_MAP_STYLE_URL || defaultStyle
 const worldCenter: [number, number] = [0, 24]
 const markerDistance = 46
+const stopOrderId = 'pinframe-stop-order'
 
 interface MapPoint extends Place {
   photo_count?: number
@@ -24,6 +26,7 @@ interface MarkerGroup {
 
 interface TravelMapProps {
   points: MapPoint[]
+  stops?: readonly { place: Coordinates }[]
   selected?: string | null
   onSelect?: (id: string) => void
   onPick?: (coordinates: Coordinates) => void
@@ -31,6 +34,64 @@ interface TravelMapProps {
 
 function position(point: Coordinates): [number, number] {
   return [point.longitude, Math.max(-85.051129, Math.min(85.051129, point.latitude))]
+}
+
+function stopOrderLines(stops: TravelMapProps['stops']) {
+  const positions = stops?.map(({ place }) => {
+    const [lng, lat] = position(place)
+    return [lng === 180 ? -180 : lng, lat]
+  }) ?? []
+  const segments = []
+  for (let index = 1; index < positions.length; index += 1) {
+    const from = positions[index - 1]
+    const to = positions[index]
+    const [startLng, startLat] = from
+    const [endLng, endLat] = to
+    const distance = endLng - startLng
+    if (distance === 0 && startLat === endLat) continue
+    if (Math.abs(distance) <= 180) {
+      segments.push([from, to])
+      continue
+    }
+
+    // Split the shorter line between world copies at the date line.
+    const edge = distance < 0 ? 180 : -180
+    const unwrappedEnd = endLng + (edge * 2)
+    const edgeLat = startLat + (endLat - startLat) * ((edge - startLng) / (unwrappedEnd - startLng))
+    if (startLng !== edge) segments.push([from, [edge, edgeLat]])
+    if (endLng !== -edge) segments.push([[-edge, edgeLat], to])
+  }
+  return { type: 'MultiLineString', coordinates: segments } as const
+}
+
+function drawStopOrder(map: MapLibre, lines: ReturnType<typeof stopOrderLines>, enabled: boolean) {
+  const source = map.getSource<GeoJSONSource>(stopOrderId)
+  if (!enabled) {
+    if (source) {
+      map.removeLayer(stopOrderId)
+      map.removeSource(stopOrderId)
+    }
+    return
+  }
+  if (source) {
+    source.setData(lines)
+    return
+  }
+
+  map.addSource(stopOrderId, { type: 'geojson', data: lines })
+  const firstLabel = map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+  map.addLayer({
+    id: stopOrderId,
+    source: stopOrderId,
+    type: 'line',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: {
+      'line-color': '#98472e',
+      'line-width': 2.25,
+      'line-opacity': .78,
+      'line-dasharray': [2, 2],
+    },
+  }, firstLabel)
 }
 
 function focusPoints(map: MapLibre, points: MapPoint[]) {
@@ -94,7 +155,7 @@ function tintBasemap(map: MapLibre) {
   }
 }
 
-export default function TravelMap({ points, selected, onSelect, onPick }: TravelMapProps) {
+export default function TravelMap({ points, stops, selected, onSelect, onPick }: TravelMapProps) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<MapLibre | null>(null)
   const refresh = useRef<(() => void) | null>(null)
@@ -105,7 +166,15 @@ export default function TravelMap({ points, selected, onSelect, onPick }: Travel
   const [nearby, setNearby] = useState<MapPoint[]>([])
   const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState<'opening' | 'ready' | 'unavailable'>('opening')
+  const [showStopOrder, setShowStopOrder] = useState(true)
   const picking = Boolean(onPick)
+  const stopLines = useMemo(() => stopOrderLines(stops), [stops])
+  const hasStopOrder = !picking && stopLines.coordinates.length > 0
+
+  useEffect(() => {
+    const map = instance.current
+    if (status === 'ready' && map) drawStopOrder(map, stopLines, hasStopOrder && showStopOrder)
+  }, [status, stopLines, hasStopOrder, showStopOrder])
 
   useEffect(() => {
     options.current = { points, selected, onSelect, onPick }
@@ -266,10 +335,22 @@ export default function TravelMap({ points, selected, onSelect, onPick }: Travel
   return (
     <div className={`map-frame atlas-map${picking ? ' map-picker' : ''}`} role="region" aria-label={picking ? 'Choose coordinates on the map' : 'Travel map'}>
       <div className="map-canvas" ref={container} />
-      {status === 'ready' && !picking && points.length > 0 && (
-        <button type="button" className="map-fit-control" onClick={resetView}>
-          <span className="map-fit-icon" aria-hidden="true" />Fit places
-        </button>
+      {status === 'ready' && !picking && (points.length > 0 || hasStopOrder) && (
+        <div className="map-view-controls">
+          {points.length > 0 && (
+            <button type="button" className="map-fit-control" onClick={resetView}>
+              <span className="map-fit-icon" aria-hidden="true" />Fit places
+            </button>
+          )}
+          {hasStopOrder && (
+            <button type="button" className="map-fit-control map-stop-order" aria-pressed={showStopOrder}
+              title="Connects the stops in timeline order"
+              aria-description="Straight lines connect the stops in timeline order."
+              onClick={() => setShowStopOrder((visible) => !visible)}>
+              <span className="map-stop-order-swatch" aria-hidden="true" />Stop order
+            </button>
+          )}
+        </div>
       )}
       {nearby.length > 0 && status === 'ready' && (
         <div className="map-nearby" ref={clusterPanel} role="region" aria-label="Nearby places" onKeyDown={(event) => {
