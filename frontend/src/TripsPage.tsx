@@ -111,7 +111,7 @@ function ImportInstructions({ trip }: { trip: Trip }) {
           <legend>Date window (optional)</legend>
           <p id="import-date-help" className="muted">
             {source === 'instagram'
-              ? 'Instagram uses the date a post was published. Leave both dates blank to include all posts, including ones shared after the trip.'
+              ? 'Instagram uses the publication date in UTC. Leave both dates blank to include all posts, including ones shared after the trip.'
               : 'This source uses the available capture date. Leave both dates blank to include all dates.'}
             {' '}Photos missing that date stay in review.
           </p>
