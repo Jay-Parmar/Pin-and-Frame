@@ -262,7 +262,10 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
     ? allTrips.filter((item) => item.start_date.slice(0, 4) <= year && item.end_date.slice(0, 4) >= year)
     : allTrips
   const visits = trip.data?.visits ?? emptyVisits
-  const visibleVisits = year ? visits.filter((visit) => visit.visited_on.startsWith(`${year}-`)) : visits
+  const visibleVisits = useMemo(
+    () => year ? visits.filter((visit) => visit.visited_on.startsWith(`${year}-`)) : visits,
+    [visits, year],
+  )
   const activePlace = pins.data?.find((pin) => pin.id === placeId)
   const placeVisits = visibleVisits.filter((visit) => visit.place.id === activePlace?.id)
   const years = useMemo(() => tripYears(trips.data ?? []), [trips.data])
@@ -317,7 +320,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
             )}
           </div>
           <Suspense fallback={<p className="map-frame map-loading muted" role="status">Opening map…</p>}>
-            <TravelMap points={pins.data ?? emptyPins} selected={placeId} onSelect={choosePlace} />
+            <TravelMap points={pins.data ?? emptyPins} stops={visibleVisits} selected={placeId} onSelect={choosePlace} />
           </Suspense>
           {pins.loading && <p role="status" className="muted map-footer">Loading places…</p>}
           {pins.error && <p role="alert" className="error map-footer">{pins.error}</p>}

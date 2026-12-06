@@ -55,11 +55,16 @@
   height: 2.5rem;
 }
 
-.atlas-map .map-fit-control {
+.atlas-map .map-view-controls {
   position: absolute;
   z-index: 2;
   top: .85rem;
   left: .85rem;
+  display: flex;
+  gap: .4rem;
+}
+
+.atlas-map .map-fit-control {
   display: inline-flex;
   align-items: center;
   gap: .5rem;
@@ -72,6 +77,20 @@
   box-shadow: 0 3px 13px #173c3320;
   font-size: .83rem;
   font-weight: 700;
+}
+
+.atlas-map .map-stop-order {
+  gap: .4rem;
+}
+
+.atlas-map .map-stop-order[aria-pressed='true'] {
+  border-color: #c99a88;
+  color: var(--map-rust);
+}
+
+.map-stop-order-swatch {
+  width: .9rem;
+  border-top: 2px dashed currentColor;
 }
 
 .map-fit-icon {
