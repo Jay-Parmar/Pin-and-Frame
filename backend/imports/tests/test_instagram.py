@@ -1,12 +1,20 @@
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from django.core.management import call_command
+from django.test import TestCase as DatabaseTestCase
+from django.utils import timezone as django_timezone
+from PIL import Image
+
+from catalog.models import Photo, Trip
 from imports.instagram import instagram_items
+from imports.models import ImportItem, ImportRun
 from imports.sources import SourceError
 
 
@@ -99,3 +107,54 @@ class InstagramTests(TestCase):
         self.assertIn("could not be read", broken.issue)
         self.assertIsNone(broken.open_file)
         self.assertEqual(photo.name, "sample.jpg")
+
+
+class InstagramImportTests(DatabaseTestCase):
+    def test_cli_start_date_uses_utc_publication_day_and_keeps_undated_photos(self):
+        midnight = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        day = midnight.date()
+        trip = Trip.objects.create(title="Sample trip", start_date=day, end_date=day)
+        photos = [
+            ("before.jpg", midnight - timedelta(seconds=1), "red"),
+            ("midnight.jpg", midnight, "green"),
+            ("undated.jpg", None, "blue"),
+        ]
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "Instagram export.zip"
+            posts = []
+            with ZipFile(source, "w") as archive:
+                for name, published_at, color in photos:
+                    post = {"media": [{"uri": name}]}
+                    if published_at is not None:
+                        post["creation_timestamp"] = int(published_at.timestamp())
+                    posts.append(post)
+                    exif = Image.Exif()
+                    if name == "midnight.jpg":
+                        exif[36867] = "2024:12:30 12:00:00"
+                    with Image.new("RGB", (24, 24), color) as image, BytesIO() as content:
+                        image.save(content, format="JPEG", exif=exif)
+                        archive.writestr(name, content.getvalue())
+                archive.writestr("posts.json", json.dumps(posts))
+
+            local_timezone = timezone(timedelta(hours=5, minutes=30))
+            with self.settings(MEDIA_ROOT=root / "media"), django_timezone.override(local_timezone):
+                call_command(
+                    "import_photos", "--source", "instagram", "--trip", str(trip.pk),
+                    "--from-date", day.isoformat(), str(source), stdout=StringIO(),
+                )
+
+        run = ImportRun.objects.get(trip=trip)
+        items = {item.name: item for item in run.items.select_related("photo")}
+        self.assertEqual(
+            {name: item.result for name, item in items.items()},
+            {
+                "before.jpg": ImportItem.Result.SKIPPED,
+                "midnight.jpg": ImportItem.Result.IMPORTED,
+                "undated.jpg": ImportItem.Result.IMPORTED,
+            },
+        )
+        self.assertIsNone(items["before.jpg"].photo_id)
+        self.assertEqual(items["midnight.jpg"].photo.captured_on, date(2024, 12, 30))
+        self.assertEqual(items["undated.jpg"].photo.state, Photo.State.PENDING)
+        self.assertIn("No date", items["undated.jpg"].issue)
