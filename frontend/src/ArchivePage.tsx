@@ -1,5 +1,6 @@
 import { CalendarDays, Camera, ChevronRight, MapPin, Plus, Search, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { api, messageFor } from './api'
 import { formatDate, photoDate, tripDates } from './catalog'
 import type { PageResult, Photo, Pin, Trip, TripDetail, Visit } from './catalog'
 import { pageNumber } from './navigation'
@@ -40,20 +41,75 @@ interface GalleryProps {
   onClose: () => void
 }
 
+interface GallerySelection {
+  page: number
+  data: PageResult<Photo>
+  index: number
+}
+
 function photoOffset(page: number, data: PageResult<Photo>) {
   return data.next ? (page - 1) * data.results.length : data.count - data.results.length
 }
 
 function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose }: GalleryProps) {
-  const query = new URLSearchParams(scope)
-  query.set('page', String(page))
-  if (visitId) query.set('visit', visitId)
-  const gallery = useApi<PageResult<Photo>>(`places/${place.id}/photos/?${query}`)
-  const [preview, setPreview] = useState<string | null>(null)
+  function galleryPath(pageNumber: number) {
+    const query = new URLSearchParams(scope)
+    query.set('page', String(pageNumber))
+    if (visitId) query.set('visit', visitId)
+    return `places/${place.id}/photos/?${query}`
+  }
+
+  const gallery = useApi<PageResult<Photo>>(galleryPath(page))
+  const [preview, setPreview] = useState<GallerySelection | null>(null)
+  const [loadingPage, setLoadingPage] = useState(false)
+  const [pageError, setPageError] = useState('')
+  const pageRequest = useRef<AbortController | null>(null)
   const photos = gallery.data?.results ?? []
   const offset = gallery.data ? photoOffset(page, gallery.data) : 0
-  const previewIndex = photos.findIndex((photo) => photo.id === preview)
   const name = `${place.name} gallery`
+
+  useEffect(() => () => pageRequest.current?.abort(), [])
+
+  function openPreview(index: number) {
+    if (gallery.data) setPreview({ page, data: gallery.data, index })
+  }
+
+  function closePreview() {
+    pageRequest.current?.abort()
+    pageRequest.current = null
+    setPreview(null)
+    setLoadingPage(false)
+    setPageError('')
+  }
+
+  async function movePreview(direction: -1 | 1) {
+    if (!preview || pageRequest.current) return
+    const index = preview.index + direction
+    setPageError('')
+    if (index >= 0 && index < preview.data.results.length) {
+      setPreview({ ...preview, index })
+      return
+    }
+    if (!(direction < 0 ? preview.data.previous : preview.data.next)) return
+
+    const targetPage = preview.page + direction
+    const controller = new AbortController()
+    pageRequest.current = controller
+    setLoadingPage(true)
+    try {
+      const data = await api<PageResult<Photo>>(galleryPath(targetPage), { signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (!data.results.length) throw new Error('This gallery page is empty.')
+      setPreview({ page: targetPage, data, index: direction < 0 ? data.results.length - 1 : 0 })
+    } catch (error) {
+      if (!controller.signal.aborted) setPageError(`Could not load more photos. ${messageFor(error)}`)
+    } finally {
+      if (!controller.signal.aborted) {
+        pageRequest.current = null
+        setLoadingPage(false)
+      }
+    }
+  }
 
   return (
     <section className="panel form-stack gallery" aria-label={name}>
@@ -79,7 +135,7 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
         <ul className="photo-grid">
           {photos.map((photo, index) => (
             <li key={photo.id}>
-              <button className="gallery-photo" onClick={() => setPreview(photo.id)} aria-label={`Open photo ${offset + index + 1}, ${photoDate(photo)}`}>
+              <button className="gallery-photo" onClick={() => openPreview(index)} aria-label={`Open photo ${offset + index + 1}, ${photoDate(photo)}`}>
                 <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt={photo.caption || ''} />
                 <span className="gallery-photo-icon"><Camera size={16} aria-hidden="true" /></span>
               </button>
@@ -89,13 +145,15 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
         </ul>
       )}
       {gallery.data && <Pagination page={page} next={gallery.data.next} previous={gallery.data.previous} onPage={onPage} />}
-      {gallery.data && previewIndex >= 0 && (
+      {preview && (
         <PhotoDialog
-          photo={photos[previewIndex]}
-          position={{ current: offset + previewIndex + 1, total: gallery.data.count }}
-          onClose={() => setPreview(null)}
-          previous={previewIndex > 0 ? () => setPreview(photos[previewIndex - 1].id) : undefined}
-          next={previewIndex < photos.length - 1 ? () => setPreview(photos[previewIndex + 1].id) : undefined}
+          photo={preview.data.results[preview.index]}
+          position={{ current: photoOffset(preview.page, preview.data) + preview.index + 1, total: preview.data.count }}
+          onClose={closePreview}
+          previous={preview.index > 0 || preview.data.previous ? () => movePreview(-1) : undefined}
+          next={preview.index < preview.data.results.length - 1 || preview.data.next ? () => movePreview(1) : undefined}
+          loading={loadingPage}
+          navigationError={pageError}
         />
       )}
     </section>
@@ -272,7 +330,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
           {activePlace && (
             <div ref={galleryAnchor} className="gallery-anchor">
               <Gallery
-                key={`${activePlace.id}:${visitId ?? ''}:${page}`}
+                key={`${activePlace.id}:${pinQuery}:${visitId ?? ''}:${page}`}
                 place={activePlace}
                 scope={pinQuery.toString()}
                 visits={placeVisits}

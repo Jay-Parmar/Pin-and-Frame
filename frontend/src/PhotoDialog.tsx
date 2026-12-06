@@ -8,9 +8,11 @@ interface PhotoDialogProps {
   position?: { current: number; total: number }
   previous?: () => void
   next?: () => void
+  loading?: boolean
+  navigationError?: string
 }
 
-export function PhotoDialog({ photo, onClose, position, previous, next }: PhotoDialogProps) {
+export function PhotoDialog({ photo, onClose, position, previous, next, loading, navigationError }: PhotoDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -29,11 +31,17 @@ export function PhotoDialog({ photo, onClose, position, previous, next }: PhotoD
       ref={dialog}
       className="photo-dialog"
       aria-label="Photo preview"
-      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
       onKeyDown={(event) => {
-        if (event.key === 'ArrowLeft' && previous) { event.preventDefault(); previous() }
-        if (event.key === 'ArrowRight' && next) { event.preventDefault(); next() }
+        if ((!previous && !next) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+        event.preventDefault()
+        if (loading) return
+        if (event.key === 'ArrowLeft') previous?.()
+        else next?.()
       }}
     >
       <div className="dialog-content">
@@ -46,10 +54,12 @@ export function PhotoDialog({ photo, onClose, position, previous, next }: PhotoD
         </div>
         <img src={photo.display_url} alt={photo.caption || 'Travel photo'} />
         {photo.caption && <p className="photo-caption">{photo.caption}</p>}
+        {loading && <p className="muted" role="status">Loading photos…</p>}
+        {navigationError && <p className="error" role="alert">{navigationError}</p>}
         {(previous || next) && (
           <div className="section-heading">
-            <button className="button" onClick={previous} disabled={!previous}>Previous photo</button>
-            <button className="button" onClick={next} disabled={!next}>Next photo</button>
+            <button className="button" onClick={loading ? undefined : previous} aria-disabled={loading || !previous}>Previous photo</button>
+            <button className="button" onClick={loading ? undefined : next} aria-disabled={loading || !next}>Next photo</button>
           </div>
         )}
       </div>
