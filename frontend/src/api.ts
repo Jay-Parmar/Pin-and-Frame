@@ -3,6 +3,8 @@ export interface Session {
   username: string | null
 }
 
+export const OWNER_SESSION_REQUIRED_EVENT = 'pinframe:owner-session-required'
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
@@ -20,6 +22,7 @@ function errorMessage(value: unknown): string {
   if (typeof value === 'string') return value
   if (Array.isArray(value)) return value.map(errorMessage).filter(Boolean).join(' ')
   if (value && typeof value === 'object') {
+    if ('detail' in value && typeof value.detail === 'string') return value.detail
     return Object.values(value).map(errorMessage).filter(Boolean).join(' ')
   }
   return ''
@@ -42,6 +45,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   })
   if (!response.ok) {
     const data: unknown = await response.json().catch(() => null)
+    if (
+      response.status === 403 && !signal?.aborted && data && typeof data === 'object'
+      && 'code' in data && data.code === 'owner_session_required'
+    ) {
+      window.dispatchEvent(new Event(OWNER_SESSION_REQUIRED_EVENT))
+    }
     throw new Error(errorMessage(data) || `Request failed (${response.status}).`)
   }
   return (response.status === 204 ? undefined : await response.json()) as T

@@ -1,7 +1,7 @@
 import { ArrowRight, Camera, Eye, EyeOff, LogOut, MapPin, NotebookTabs, Upload } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, messageFor } from './api'
+import { api, messageFor, OWNER_SESSION_REQUIRED_EVENT } from './api'
 import type { Session } from './api'
 import { ArchivePage } from './ArchivePage'
 import { ImportsPage } from './ImportsPage'
@@ -17,7 +17,7 @@ function Brand() {
   )
 }
 
-function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
+function SignIn({ onSignIn, notice }: { onSignIn: (session: Session) => void; notice: string }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -47,7 +47,7 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
         <Brand />
         <div className="auth-heading">
           <h1>Sign in</h1>
-          <p className="muted">Open your private travel archive.</p>
+          <p className="muted" role={notice ? 'status' : undefined}>{notice || 'Open your private travel archive.'}</p>
         </div>
         <form className="form-stack" onSubmit={signIn}>
           <label>Username<input autoComplete="username" name="username" required /></label>
@@ -74,20 +74,34 @@ function SignIn({ onSignIn }: { onSignIn: (session: Session) => void }) {
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null)
+  const [sessionNotice, setSessionNotice] = useState('')
   const [loadError, setLoadError] = useState('')
   const [signOutError, setSignOutError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
+  const sessionRequest = useRef<AbortController | null>(null)
   const { params, change } = useQueryParams()
   const requestedView = params.get('view')
   const view = requestedView === 'trips' || requestedView === 'imports' ? requestedView : 'archive'
 
+  const replaceSession = useCallback((next: Session) => {
+    sessionRequest.current?.abort()
+    setLoadError('')
+    setSessionNotice('')
+    setSession(next)
+  }, [])
+
   useEffect(() => {
-    let request = new AbortController()
     function refreshSession() {
-      request.abort()
-      request = new AbortController()
+      sessionRequest.current?.abort()
+      const request = new AbortController()
+      sessionRequest.current = request
       const { signal } = request
-      api<Session>('session/', { signal }).then(setSession).catch((error) => {
+      api<Session>('session/', { signal }).then((next) => {
+        if (!signal.aborted) {
+          setLoadError('')
+          setSession(next)
+        }
+      }).catch((error) => {
         if (!signal.aborted) setLoadError(messageFor(error))
       })
     }
@@ -99,24 +113,34 @@ export function App() {
     }
     function signOutOtherTab(event: StorageEvent) {
       if (event.key !== 'pinframe:signed-out') return
-      request.abort()
-      setSession({ authenticated: false, username: null })
+      replaceSession({ authenticated: false, username: null })
+    }
+    function requireSignIn() {
+      replaceSession({ authenticated: false, username: null })
+      setSessionNotice('Your session ended. Sign in to continue.')
+    }
+    function checkVisibleSession() {
+      if (document.visibilityState === 'visible') refreshSession()
     }
     refreshSession()
     window.addEventListener('pageshow', checkRestoredSession)
     window.addEventListener('storage', signOutOtherTab)
+    window.addEventListener(OWNER_SESSION_REQUIRED_EVENT, requireSignIn)
+    document.addEventListener('visibilitychange', checkVisibleSession)
     return () => {
-      request.abort()
+      sessionRequest.current?.abort()
       window.removeEventListener('pageshow', checkRestoredSession)
       window.removeEventListener('storage', signOutOtherTab)
+      window.removeEventListener(OWNER_SESSION_REQUIRED_EVENT, requireSignIn)
+      document.removeEventListener('visibilitychange', checkVisibleSession)
     }
-  }, [])
+  }, [replaceSession])
 
   async function signOut() {
     setSignOutError('')
     setSigningOut(true)
     try {
-      setSession(await api<Session>('session/logout/', { method: 'POST' }))
+      replaceSession(await api<Session>('session/logout/', { method: 'POST' }))
       try {
         localStorage.setItem('pinframe:signed-out', String(Date.now()))
       } catch {
@@ -142,7 +166,7 @@ export function App() {
     )
   }
   if (!session) return <main className="auth-shell"><p role="status">Opening Pin &amp; Frame…</p></main>
-  if (!session.authenticated) return <SignIn onSignIn={setSession} />
+  if (!session.authenticated) return <SignIn onSignIn={replaceSession} notice={sessionNotice} />
 
   return (
     <div className="app-shell">
