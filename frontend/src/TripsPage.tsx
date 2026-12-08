@@ -144,7 +144,10 @@ function ImportInstructions({ trip }: { trip: Trip }) {
 function TripStops({ trip, onSave }: { trip: TripDetail; onSave: () => void }) {
   const places = useList<Place>('places/')
   const [editor, setEditor] = useState<string | null>(null)
+  const [reordering, setReordering] = useState<TripDetail | null>(null)
+  const [orderError, setOrderError] = useState('')
   const visit = trip.visits.find((stop) => stop.id === editor)
+  const busy = reordering === trip
 
   function saveStop() {
     places.reload()
@@ -152,19 +155,63 @@ function TripStops({ trip, onSave }: { trip: TripDetail; onSave: () => void }) {
     setEditor(null)
   }
 
+  async function moveStop(index: number, direction: 'earlier' | 'later') {
+    const movingEarlier = direction === 'earlier'
+    const neighbor = trip.visits[index + (movingEarlier ? -1 : 1)]
+    if (busy || editor || !neighbor) return
+
+    const item = trip.visits[index]
+    setOrderError('')
+    setReordering(trip)
+    try {
+      await api<void>(`trips/${trip.id}/reorder-stops/`, {
+        method: 'POST',
+        body: {
+          earlier: movingEarlier ? neighbor.id : item.id,
+          later: movingEarlier ? item.id : neighbor.id,
+        },
+      })
+    } catch (error) {
+      setOrderError(messageFor(error))
+    }
+    onSave()
+  }
+
   return (
     <section className="panel form-stack workflow-card">
       <div className="section-heading">
         <h2>Stops</h2>
-        <button className="button primary" onClick={() => setEditor('new')}>Add stop</button>
+        <button className="button primary" disabled={busy} onClick={() => setEditor('new')}>Add stop</button>
       </div>
+      {busy && <p className="muted" role="status">Saving stop order…</p>}
+      {orderError && <p className="error" role="alert">{orderError}</p>}
       {trip.visits.length ? (
-        <ol className="workflow-stops" role="list">
-          {trip.visits.map((item) => (
+        <ol className="workflow-stops" role="list" aria-busy={busy}>
+          {trip.visits.map((item, index) => (
             <li key={item.id}>
               <span className="workflow-stop-order" aria-label={`Stop ${item.position}`}>{item.position}</span>
               <div className="workflow-stop-name"><strong>{item.place.name}</strong><p className="muted">{formatDate(item.visited_on)}</p></div>
-              <button className="button quiet" onClick={() => setEditor(item.id)} aria-label={`Edit ${item.place.name} stop`}>Edit</button>
+              <div className="workflow-stop-actions">
+                {trip.visits.length > 1 && (
+                  <>
+                    <button
+                      type="button" className="button quiet" aria-label={`Move earlier, ${item.place.name}`}
+                      aria-disabled={busy || Boolean(editor) || index === 0}
+                      onClick={() => moveStop(index, 'earlier')}
+                    >
+                      Move earlier
+                    </button>
+                    <button
+                      type="button" className="button quiet" aria-label={`Move later, ${item.place.name}`}
+                      aria-disabled={busy || Boolean(editor) || index === trip.visits.length - 1}
+                      onClick={() => moveStop(index, 'later')}
+                    >
+                      Move later
+                    </button>
+                  </>
+                )}
+                <button className="button quiet" disabled={busy} onClick={() => setEditor(item.id)} aria-label={`Edit ${item.place.name} stop`}>Edit</button>
+              </div>
             </li>
           ))}
         </ol>
