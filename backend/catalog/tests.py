@@ -201,6 +201,48 @@ class CatalogTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_reorder_swaps_neighboring_stops_with_gaps_and_keeps_their_photos(self):
+        middle = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.end_date, position=7
+        )
+        last = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.end_date, position=2_147_483_647
+        )
+        url = f"/api/v1/trips/{self.trip.id}/reorder-stops/"
+        pair = {"earlier": self.visit.id, "later": middle.id}
+
+        self.assertEqual(self.api.post(url, pair).status_code, 204)
+        self.assertEqual(self.api.post(url, pair).status_code, 409)
+        self.assertEqual(
+            list(self.trip.visits.values_list("id", "position")),
+            [(middle.id, 1), (self.visit.id, 7), (last.id, 2_147_483_647)],
+        )
+        self.photo.refresh_from_db()
+        self.visit.refresh_from_db()
+        self.assertEqual(self.photo.visit_id, self.visit.id)
+        self.assertEqual(self.visit.visited_on, self.trip.start_date)
+
+    def test_reorder_rejects_cross_trip_non_neighbor_and_duplicate_stops(self):
+        middle = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.start_date, position=3
+        )
+        last = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.end_date, position=5
+        )
+        url = f"/api/v1/trips/{self.trip.id}/reorder-stops/"
+        for later, expected_status in [
+            (self.other_visit, 404),
+            (last, 409),
+            (self.visit, 400),
+        ]:
+            with self.subTest(later=later.id):
+                response = self.api.post(url, {"earlier": self.visit.id, "later": later.id})
+                self.assertEqual(response.status_code, expected_status)
+        self.assertEqual(
+            list(self.trip.visits.values_list("id", "position")),
+            [(self.visit.id, 1), (middle.id, 3), (last.id, 5)],
+        )
+
     def test_existing_photo_protects_visits_from_deletion(self):
         response = self.api.delete(f"/api/v1/visits/{self.visit.id}/")
         self.assertEqual(response.status_code, 409)

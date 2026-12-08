@@ -19,6 +19,7 @@ from catalog.serializers import (
     MapPlaceSerializer,
     PhotoSerializer,
     PlaceSerializer,
+    ReorderStopsSerializer,
     TripDetailSerializer,
     TripSerializer,
     VisitSerializer,
@@ -60,7 +61,7 @@ class TripViewSet(CatalogViewSet):
 
     def get_queryset(self):
         trips = super().get_queryset()
-        if self.action in {"update", "partial_update"}:
+        if self.action in {"update", "partial_update", "reorder_stops"}:
             return trips.select_for_update()
         if self.action == "retrieve":
             return trips.prefetch_related(
@@ -79,6 +80,53 @@ class TripViewSet(CatalogViewSet):
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         return super().update(request, *args, **kwargs)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="reorder-stops",
+        serializer_class=ReorderStopsSerializer,
+    )
+    @transaction.atomic
+    def reorder_stops(self, request, pk):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        stop_ids = serializer.validated_data
+
+        # Match visit edits by locking the stops before the trip.
+        stops = {
+            stop.pk: stop
+            for stop in Visit.objects.filter(trip_id=pk, pk__in=stop_ids.values())
+            .order_by("pk")
+            .select_for_update()
+        }
+        trip = self.get_object()
+        if len(stops) != 2:
+            raise NotFound("Both stops must belong to this trip.")
+
+        earlier = stops[stop_ids["earlier"]]
+        later = stops[stop_ids["later"]]
+        positions = list(trip.visits.order_by("position").values_list("position", flat=True))
+        following_index = positions.index(earlier.position) + 1
+        if positions[following_index : following_index + 1] != [later.position]:
+            return Response(
+                {"detail": "The stop order changed. Try the move again."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # Use a free positive position so all three writes satisfy the unique constraint.
+        spare = next(
+            (index for index, position in enumerate(positions, 1) if index < position),
+            len(positions) + 1,
+        )
+        earlier_position, later_position = earlier.position, later.position
+        earlier.position = spare
+        earlier.save(update_fields=["position"])
+        later.position = earlier_position
+        later.save(update_fields=["position"])
+        earlier.position = later_position
+        earlier.save(update_fields=["position"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PlaceViewSet(CatalogViewSet):

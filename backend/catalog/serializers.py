@@ -96,6 +96,16 @@ class TripDetailSerializer(TripSerializer):
         fields = [*TripSerializer.Meta.fields, "visits"]
 
 
+class ReorderStopsSerializer(serializers.Serializer):
+    earlier = serializers.UUIDField()
+    later = serializers.UUIDField()
+
+    def validate(self, attrs):
+        if attrs["earlier"] == attrs["later"]:
+            raise serializers.ValidationError("Choose two different stops.")
+        return attrs
+
+
 class PhotoSerializer(serializers.ModelSerializer):
     thumbnail_url = serializers.SerializerMethodField()
     display_url = serializers.SerializerMethodField()
