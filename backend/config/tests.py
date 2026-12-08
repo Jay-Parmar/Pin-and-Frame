@@ -55,6 +55,28 @@ class OwnerSessionTests(TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_sign_in_requires_the_exact_browser_origin(self):
+        self.browser.get("/api/v1/session/")
+        token = self.browser.cookies["csrftoken"].value
+        credentials = {"username": "owner", "password": self.password}
+        headers = {"Host": "127.0.0.1:5195", "X-CSRFToken": token}
+
+        response = self.browser.post(
+            "/api/v1/session/login/",
+            credentials,
+            content_type="application/json",
+            headers={**headers, "Origin": "http://127.0.0.1:5173"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+        response = self.browser.post(
+            "/api/v1/session/login/",
+            credentials,
+            content_type="application/json",
+            headers={**headers, "Origin": "http://127.0.0.1:5195"},
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_sign_in_stops_checking_passwords_after_attempt_limit(self):
         self.browser.get("/api/v1/session/")
         token = self.browser.cookies["csrftoken"].value
