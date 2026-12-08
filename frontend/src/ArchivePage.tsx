@@ -61,11 +61,13 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
 
   const gallery = useApi<PageResult<Photo>>(galleryPath(page))
   const [preview, setPreview] = useState<GallerySelection | null>(null)
+  const [captions, setCaptions] = useState<Record<string, string>>({})
   const [loadingPage, setLoadingPage] = useState(false)
   const [pageError, setPageError] = useState('')
   const pageRequest = useRef<AbortController | null>(null)
   const photos = gallery.data?.results ?? []
   const offset = gallery.data ? photoOffset(page, gallery.data) : 0
+  const selectedPhoto = preview?.data.results[preview.index]
   const name = `${place.name} gallery`
 
   useEffect(() => () => pageRequest.current?.abort(), [])
@@ -80,6 +82,13 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
     setPreview(null)
     setLoadingPage(false)
     setPageError('')
+  }
+
+  async function saveCaption(photoId: string, caption: string, signal: AbortSignal) {
+    const saved = await api<{ caption: string }>(`photos/${photoId}/caption/`, {
+      method: 'PATCH', body: { caption }, signal,
+    })
+    if (!signal.aborted) setCaptions((current) => ({ ...current, [photoId]: saved.caption }))
   }
 
   async function movePreview(direction: -1 | 1) {
@@ -136,7 +145,7 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
           {photos.map((photo, index) => (
             <li key={photo.id}>
               <button className="gallery-photo" onClick={() => openPreview(index)} aria-label={`Open photo ${offset + index + 1}, ${photoDate(photo)}`}>
-                <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt={photo.caption || ''} />
+                <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt={captions[photo.id] ?? photo.caption} />
                 <span className="gallery-photo-icon"><Camera size={16} aria-hidden="true" /></span>
               </button>
               <p className="muted">{photoDate(photo)}</p>
@@ -145,11 +154,12 @@ function Gallery({ place, scope, visits, visitId, page, onVisit, onPage, onClose
         </ul>
       )}
       {gallery.data && <Pagination page={page} next={gallery.data.next} previous={gallery.data.previous} onPage={onPage} />}
-      {preview && (
+      {preview && selectedPhoto && (
         <PhotoDialog
-          photo={preview.data.results[preview.index]}
+          photo={{ ...selectedPhoto, caption: captions[selectedPhoto.id] ?? selectedPhoto.caption }}
           position={{ current: photoOffset(preview.page, preview.data) + preview.index + 1, total: preview.data.count }}
           onClose={closePreview}
+          onSaveCaption={(caption, signal) => saveCaption(selectedPhoto.id, caption, signal)}
           previous={preview.index > 0 || preview.data.previous ? () => movePreview(-1) : undefined}
           next={preview.index < preview.data.results.length - 1 || preview.data.next ? () => movePreview(1) : undefined}
           loading={loadingPage}
