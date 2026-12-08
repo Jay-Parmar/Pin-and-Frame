@@ -49,8 +49,9 @@ function filterValue(value: string | null): ReviewFilter {
 }
 
 function ReviewItems({
-  results, trip, places, onVisitSaved, onUpdate,
+  runId, results, trip, places, onVisitSaved, onUpdate,
 }: {
+  runId: string
   results: ImportItem[]
   trip: TripDetail
   places: Place[]
@@ -58,6 +59,7 @@ function ReviewItems({
   onUpdate: (message: string) => void
 }) {
   const [selected, setSelected] = useState(new Set<string>())
+  const [confirmedOtherTrip, setConfirmedOtherTrip] = useState(false)
   const [visitId, setVisitId] = useState('')
   const [dateMode, setDateMode] = useState('keep')
   const [date, setDate] = useState('')
@@ -68,13 +70,21 @@ function ReviewItems({
   const assignmentTitle = useRef<HTMLHeadingElement>(null)
   const stopTitle = useRef<HTMLHeadingElement>(null)
   const photoIds = Array.from(new Set(results.flatMap((item) => item.photo ? [item.photo.id] : [])))
-  const allSelected = photoIds.length > 0 && photoIds.every((id) => selected.has(id))
+  const tripVisitIds = new Set(trip.visits.map((visit) => visit.id))
+  const otherTripIds = new Set(results.flatMap(({ photo }) => (
+    photo?.visit && !tripVisitIds.has(photo.visit) ? [photo.id] : []
+  )))
+  const batchPhotoIds = photoIds.filter((id) => !otherTripIds.has(id))
+  const allSelected = batchPhotoIds.length > 0 && batchPhotoIds.every((id) => selected.has(id))
+  const changesOtherTrip = [...selected].some((id) => otherTripIds.has(id))
+  const cannotApply = busy || !selected.size || (changesOtherTrip && !confirmedOtherTrip)
 
   useEffect(() => {
     if (newStop) stopTitle.current?.focus()
   }, [newStop])
 
   function toggle(id: string) {
+    setConfirmedOtherTrip(false)
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
@@ -83,17 +93,39 @@ function ReviewItems({
     })
   }
 
+  function selectPage() {
+    const next = new Set(selected)
+    for (const id of batchPhotoIds) {
+      if (allSelected) next.delete(id)
+      else next.add(id)
+    }
+    setSelected(next)
+    setConfirmedOtherTrip(false)
+  }
+
   async function apply(state: Photo['state']) {
-    if (!selected.size || (state === 'approved' && (!visitId || (dateMode === 'set' && !date)))) return
+    if (cannotApply || (state === 'approved' && (!visitId || (dateMode === 'set' && !date)))) return
     setError('')
     setBusy(true)
     try {
-      const body: { photo_ids: string[]; state: Photo['state']; visit: string | null; captured_on?: string | null } = {
-        photo_ids: Array.from(selected), state, visit: state === 'approved' ? visitId : null,
+      const body: {
+        run: string
+        photo_ids: string[]
+        state: Photo['state']
+        visit: string | null
+        confirm_other_trip: boolean
+        captured_on?: string | null
+      } = {
+        run: runId,
+        photo_ids: Array.from(selected),
+        state,
+        visit: state === 'approved' ? visitId : null,
+        confirm_other_trip: changesOtherTrip && confirmedOtherTrip,
       }
       if (state === 'approved' && dateMode !== 'keep') body.captured_on = dateMode === 'clear' ? null : date
       const response = await api<{ updated: number }>('imports/review/', { method: 'POST', body })
       setSelected(new Set())
+      setConfirmedOtherTrip(false)
       setDateMode('keep')
       setDate('')
       onUpdate(`${response.updated} ${response.updated === 1 ? 'photo' : 'photos'} updated.`)
@@ -120,11 +152,11 @@ function ReviewItems({
                 <input
                   type="checkbox"
                   checked={allSelected}
-                  disabled={busy}
-                  ref={(input) => { if (input) input.indeterminate = selected.size > 0 && !allSelected }}
-                  onChange={() => setSelected(new Set(allSelected ? [] : photoIds))}
+                  disabled={busy || !batchPhotoIds.length}
+                  ref={(input) => { if (input) input.indeterminate = batchPhotoIds.some((id) => selected.has(id)) && !allSelected }}
+                  onChange={selectPage}
                 />
-                Select this page
+                {otherTripIds.size ? 'Select photos for this trip' : 'Select this page'}
               </label>
               <span role="status" className="review-selected-count">{selected.size} selected</span>
               {selected.size > 0 && <button type="button" className="button review-jump" onClick={() => assignmentTitle.current?.focus()}>Review selection</button>}
@@ -152,12 +184,16 @@ function ReviewItems({
                     )}
                     {item.published_at && <p className="muted">Posted {formatDate(item.published_at)}</p>}
                     {item.issue && <p className="muted">{item.issue}</p>}
+                    {photo && otherTripIds.has(photo.id) && (
+                      <p className="muted">{item.issue ? 'Select individually to change its assignment.' : 'Already assigned to another trip.'}</p>
+                    )}
                     {hint && <p className="muted">GPS {hint.latitude.toFixed(4)}, {hint.longitude.toFixed(4)}</p>}
                     {suggestion && (
                       <>
                         {item.suggestion_reason && <p className="muted">Suggested by {item.suggestion_reason}</p>}
                         <button type="button" className="button review-inline-action" disabled={busy} onClick={() => {
                           if (photo) setSelected(new Set([photo.id]))
+                          setConfirmedOtherTrip(false)
                           setVisitId(suggestion.id)
                           assignmentTitle.current?.focus()
                         }}>Use {suggestion.place.name}</button>
@@ -198,10 +234,16 @@ function ReviewItems({
                 {dateMode === 'set' && <label>New date<input type="date" value={date} disabled={busy} onChange={(event) => setDate(event.target.value)} /></label>}
               </div>
             </details>
-            <button type="button" className="button primary" disabled={busy || !selected.size || !visitId || (dateMode === 'set' && !date)} onClick={() => apply('approved')}>{busy ? 'Saving…' : 'Apply to selection'}</button>
+            {changesOtherTrip && (
+              <label className="check">
+                <input type="checkbox" checked={confirmedOtherTrip} disabled={busy} onChange={(event) => setConfirmedOtherTrip(event.target.checked)} />
+                Change photos assigned to another trip
+              </label>
+            )}
+            <button type="button" className="button primary" disabled={cannotApply || !visitId || (dateMode === 'set' && !date)} onClick={() => apply('approved')}>{busy ? 'Saving…' : 'Apply to selection'}</button>
             <div className="actions review-secondary-actions">
-              <button type="button" className="button quiet" disabled={busy || !selected.size} onClick={() => apply('ignored')}>Ignore</button>
-              <button type="button" className="button quiet" disabled={busy || !selected.size} onClick={() => apply('pending')}>Return to pending</button>
+              <button type="button" className="button quiet" disabled={cannotApply} onClick={() => apply('ignored')}>Ignore</button>
+              <button type="button" className="button quiet" disabled={cannotApply} onClick={() => apply('pending')}>Return to pending</button>
             </div>
             {error && <p role="alert" className="error">{error}</p>}
           </section>
@@ -299,9 +341,9 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
             <p className="muted">{status === 'pending' ? 'No photos are waiting for review.' : 'No items match this filter.'}</p>
           </section>
         )}
-        {items.data && items.data.results.length > 0 && trip.data && (
+        {run && items.data && items.data.results.length > 0 && trip.data && (
           <>
-            <ReviewItems key={`${run?.id}:${status}:${page}`} results={items.data.results} trip={trip.data} places={places.data ?? []} onVisitSaved={onVisitSaved} onUpdate={onUpdate} />
+            <ReviewItems key={`${run.id}:${status}:${page}`} runId={run.id} results={items.data.results} trip={trip.data} places={places.data ?? []} onVisitSaved={onVisitSaved} onUpdate={onUpdate} />
             <Pagination page={page} next={items.data.next} previous={items.data.previous} onPage={(number) => change({ page: number === 1 ? null : String(number) })} />
           </>
         )}
