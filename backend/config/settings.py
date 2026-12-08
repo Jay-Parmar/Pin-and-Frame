@@ -4,7 +4,6 @@ from pathlib import Path
 SECRET_KEY = os.environ["PINFRAME_SECRET_KEY"]
 DEBUG = os.environ.get("PINFRAME_DEBUG") == "1"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-CSRF_TRUSTED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 INSTALLED_APPS = [
     "django.contrib.auth",
