@@ -2,7 +2,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
-from rest_framework import generics, serializers
+from rest_framework import generics, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -54,12 +54,27 @@ class ReviewPhotos(APIView):
         values = serializer.validated_data
         photo_ids = set(values["photo_ids"])
         photos = Photo.objects.filter(pk__in=photo_ids)
+        run = values.get("run")
         visit = values.get("visit")
         if visit is not None:
-            get_object_or_404(Visit.objects.select_for_update(), pk=visit.pk)
-        locked = list(photos.order_by("pk").select_for_update().values_list("pk", flat=True))
+            visit = get_object_or_404(Visit.objects.select_for_update(), pk=visit.pk)
+            if run is not None and visit.trip_id != run.trip_id:
+                raise serializers.ValidationError({"visit": "Choose a stop on this import's trip."})
+        locked = list(
+            photos.order_by("pk").select_for_update(of=("self",)).values_list("pk", "visit__trip_id")
+        )
         if len(locked) != len(photo_ids):
             raise serializers.ValidationError({"photo_ids": "One or more photos do not exist."})
+        if run is not None:
+            in_run = run.items.filter(photo_id__in=photo_ids).order_by().values("photo_id").distinct()
+            if in_run.count() != len(photo_ids):
+                raise serializers.ValidationError({"photo_ids": "Choose photos from this import batch."})
+            other_trip = any(trip_id is not None and trip_id != run.trip_id for _, trip_id in locked)
+            if other_trip and not values["confirm_other_trip"]:
+                return Response(
+                    {"detail": "Some photos belong to another trip. Refresh the batch and confirm the change."},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         updates = {"state": values["state"], "visit": visit}
         if "captured_on" in values:

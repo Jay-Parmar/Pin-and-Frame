@@ -73,10 +73,12 @@ class ImportItemSerializer(serializers.ModelSerializer):
 
 
 class ReviewSerializer(serializers.Serializer):
+    run = serializers.PrimaryKeyRelatedField(queryset=ImportRun.objects.all(), required=False)
     photo_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=200
     )
     state = serializers.ChoiceField(choices=Photo.State.choices)
+    confirm_other_trip = serializers.BooleanField(required=False, default=False)
     visit = serializers.PrimaryKeyRelatedField(
         queryset=Visit.objects.all(), allow_null=True, required=False
     )
