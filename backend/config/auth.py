@@ -11,6 +11,7 @@ from rest_framework.permissions import BasePermission
 SIGN_IN_CACHE_KEY = "owner-sign-in-attempts"
 SIGN_IN_ATTEMPT_LIMIT = 8
 SIGN_IN_WINDOW_SECONDS = 60
+OWNER_SESSION_REQUIRED = "owner_session_required"
 
 
 def is_owner(user):
@@ -18,6 +19,8 @@ def is_owner(user):
 
 
 class IsOwner(BasePermission):
+    code = OWNER_SESSION_REQUIRED
+
     def has_permission(self, request, view):
         return is_owner(request.user)
 

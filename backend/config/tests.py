@@ -4,7 +4,12 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import Client, TestCase
 
-from config.auth import SIGN_IN_ATTEMPT_LIMIT, SIGN_IN_CACHE_KEY, SIGN_IN_WINDOW_SECONDS
+from config.auth import (
+    OWNER_SESSION_REQUIRED,
+    SIGN_IN_ATTEMPT_LIMIT,
+    SIGN_IN_CACHE_KEY,
+    SIGN_IN_WINDOW_SECONDS,
+)
 
 
 class OwnerSessionTests(TestCase):
@@ -77,6 +82,27 @@ class OwnerSessionTests(TestCase):
 
 
 class PrivateApiTests(TestCase):
+    def test_api_reports_missing_or_revoked_owner_session(self):
+        response = self.client.get("/api/v1/trips/")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], OWNER_SESSION_REQUIRED)
+
+        owner = get_user_model().objects.create_superuser(username="owner")
+        self.client.force_login(owner)
+        owner.is_superuser = False
+        owner.save(update_fields=["is_superuser"])
+        response = self.client.get("/api/v1/trips/")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], OWNER_SESSION_REQUIRED)
+
+    def test_csrf_failure_does_not_report_an_expired_session(self):
+        owner = get_user_model().objects.create_superuser(username="owner")
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(owner)
+        response = browser.post("/api/v1/trips/", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("code", response.json())
+
     def test_api_data_and_errors_use_private_response_headers(self):
         for response in (
             self.client.get("/api/v1/trips/"),
