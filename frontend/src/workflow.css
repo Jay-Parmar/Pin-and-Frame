@@ -85,6 +85,9 @@
 
 .workflow-stop-name { overflow-wrap: anywhere; }
 .workflow-stop-name p { font-size: .86rem; }
+.workflow-stop-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .15rem; }
+.workflow-stop-actions .button { min-height: 2.4rem; padding-inline: .5rem; font-size: .85rem; }
+.workflow-stop-actions button[aria-disabled="true"] { cursor: default; opacity: .62; }
 
 .workflow-disclosure summary {
   padding: .75rem .85rem;
@@ -282,4 +285,10 @@
 @media (max-width: 740px) {
   .workflow-trip-layout { grid-template-columns: minmax(0, 1fr); }
   .workflow-trip-list { max-height: 13rem; }
+}
+
+@media (max-width: 520px) {
+  .workflow-stops li { grid-template-columns: 2rem minmax(0, 1fr); row-gap: .2rem; align-items: start; }
+  .workflow-stops li:not(:last-child)::after { top: 2.35rem; bottom: -.35rem; }
+  .workflow-stop-actions { grid-column: 2; justify-content: flex-start; }
 }
