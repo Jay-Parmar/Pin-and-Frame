@@ -81,3 +81,28 @@ class TripVisitConcurrencyTests(TransactionTestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Trip.objects.get(pk=self.trip.pk).end_date, self.trip.end_date)
+
+    def test_reorder_checks_neighbors_after_waiting_for_trip_lock(self):
+        earlier = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.start_date, position=1
+        )
+        later = Visit.objects.create(
+            trip=self.trip, place=self.place, visited_on=self.trip.end_date, position=3
+        )
+
+        def add_middle_stop(trip):
+            Visit.objects.create(
+                trip=trip, place=self.place, visited_on=trip.start_date, position=2
+            )
+
+        response = self.request_after_trip_write(
+            add_middle_stop,
+            lambda client: client.post(
+                f"/api/v1/trips/{self.trip.pk}/reorder-stops/",
+                {"earlier": earlier.pk, "later": later.pk},
+            ),
+        )
+        self.assertEqual(response.status_code, 409)
+        earlier.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual((earlier.position, later.position), (1, 3))
