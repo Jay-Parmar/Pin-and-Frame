@@ -51,7 +51,7 @@ Set an optional date window before copying the command. **Use trip dates** fills
 
 ## Verify and restore
 
-Run `.\.venv\Scripts\python backend\manage.py test` from the root with a local PostgreSQL test role that can create a database. From `frontend`, run `npm.cmd run build` for the TypeScript and production build checks.
+Run `.\.venv\Scripts\python backend\manage.py test config catalog imports` from the root with a local PostgreSQL test role that can create a database. From `frontend`, run `npm.cmd run build` for the TypeScript and production build checks.
 
 Pause imports and edits before backing up. Save a PostgreSQL dump and copy the media directory into the same backup. Keep your source files in your existing backup.
 
