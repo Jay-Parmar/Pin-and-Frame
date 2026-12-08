@@ -80,6 +80,20 @@ class OwnerSessionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(cache.get(SIGN_IN_CACHE_KEY))
 
+    def test_invalid_credential_text_is_rejected_before_authentication(self):
+        self.browser.get("/api/v1/session/")
+        token = self.browser.cookies["csrftoken"].value
+        credentials = (
+            {"username": "owner\x00", "password": self.password},
+            {"username": "owner\ud800", "password": self.password},
+            {"username": "owner", "password": "\ud800"},
+        )
+        with patch("config.auth.authenticate") as authenticate:
+            for payload in credentials:
+                response = self.post("/api/v1/session/login/", payload, token)
+                self.assertEqual(response.status_code, 400)
+        authenticate.assert_not_called()
+
 
 class PrivateApiTests(TestCase):
     def test_api_reports_missing_or_revoked_owner_session(self):
@@ -135,3 +149,11 @@ class PrivateApiTests(TestCase):
             )
         self.assertEqual(response.status_code, 413)
         self.assertIn("no-store", response["Cache-Control"])
+
+    def test_json_parse_depth_error_returns_a_bad_request(self):
+        owner = get_user_model().objects.create_superuser(username="owner")
+        self.client.force_login(owner)
+        with patch("rest_framework.parsers.json.load", side_effect=RecursionError):
+            response = self.client.post("/api/v1/trips/", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "The JSON request is too deeply nested."})

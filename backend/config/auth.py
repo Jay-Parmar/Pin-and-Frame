@@ -2,6 +2,8 @@ import json
 
 from django.contrib.auth import authenticate, login, logout
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.validators import ProhibitNullCharactersValidator
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
@@ -62,6 +64,12 @@ def sign_in(request):
     password = credentials.get("password")
     if not isinstance(username, str) or not isinstance(password, str):
         return JsonResponse({"detail": "Enter your username and password."}, status=400)
+    try:
+        ProhibitNullCharactersValidator()(username)
+        username.encode("utf-8")
+        password.encode("utf-8")
+    except (UnicodeEncodeError, ValidationError):
+        return JsonResponse({"detail": "Enter a valid username and password."}, status=400)
 
     if not sign_in_attempt_available():
         response = JsonResponse({"detail": "Too many sign-in attempts. Try again in a minute."}, status=429)
