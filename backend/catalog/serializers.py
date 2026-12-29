@@ -30,6 +30,18 @@ class TripSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class TimelineSerializer(TripSerializer):
+    cover = serializers.SerializerMethodField()
+
+    class Meta(TripSerializer.Meta):
+        fields = [*TripSerializer.Meta.fields, "cover"]
+
+    def get_cover(self, trip):
+        if trip.cover_id:
+            return reverse("photo-media", args=[trip.cover_id, "thumbnail"])
+        return None
+
+
 class PlaceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Place
@@ -43,12 +55,26 @@ class PlaceSerializer(serializers.ModelSerializer):
 
 
 class VisitSerializer(serializers.ModelSerializer):
+    new_place = serializers.DictField(write_only=True, required=False)
+
     class Meta:
         model = Visit
-        fields = ["id", "trip", "place", "visited_on", "position"]
+        fields = ["id", "trip", "place", "new_place", "visited_on", "position"]
+        extra_kwargs = {"place": {"required": False}}
         validators = []
 
+    def validate_new_place(self, value):
+        # A new place needs all its fields even on a partial visit update.
+        place = PlaceSerializer(data=value)
+        place.is_valid(raise_exception=True)
+        return place.validated_data
+
     def validate(self, attrs):
+        if "new_place" in attrs and "place" in attrs:
+            raise serializers.ValidationError("Choose a saved place or add a new one.")
+        if not self.partial and "new_place" not in attrs and "place" not in attrs:
+            raise serializers.ValidationError({"place": "Choose or add a place."})
+
         if self.instance:
             source_trip_id = self.instance.trip_id
             trip_id = attrs["trip"].pk if "trip" in attrs else source_trip_id
@@ -81,6 +107,11 @@ class VisitSerializer(serializers.ModelSerializer):
             )
         return attrs
 
+    def save(self, **kwargs):
+        if "new_place" in self.validated_data:
+            kwargs["place"] = Place.objects.create(**self.validated_data.pop("new_place"))
+        return super().save(**kwargs)
+
 
 class VisitDetailSerializer(VisitSerializer):
     place = PlaceSerializer(read_only=True)
@@ -99,6 +130,8 @@ class TripDetailSerializer(TripSerializer):
 class ReorderStopsSerializer(serializers.Serializer):
     earlier = serializers.UUIDField()
     later = serializers.UUIDField()
+    earlier_position = serializers.IntegerField(min_value=1, required=False)
+    later_position = serializers.IntegerField(min_value=1, required=False)
 
     def validate(self, attrs):
         if attrs["earlier"] == attrs["later"]:
@@ -139,6 +172,10 @@ class MapFilters(serializers.Serializer):
 
 class GalleryFilters(MapFilters):
     visit = serializers.UUIDField(required=False)
+
+
+class VisitFilters(MapFilters):
+    place = serializers.UUIDField(required=False)
 
 
 class MapPlaceSerializer(serializers.Serializer):
