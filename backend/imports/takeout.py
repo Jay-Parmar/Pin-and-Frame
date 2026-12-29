@@ -8,7 +8,7 @@ from .sources import PHOTO_EXTENSIONS, SourceImage, contained_file, coordinates,
 
 
 SIDECAR_NAME = re.compile(r"(?P<image>.+?)\.supplemental-[^.()]+(?P<copy>\(\d+\))?\.json$", re.I)
-NUMBERED_PHOTO = re.compile(r"\(\d+\)\.[^.]+$")
+NUMBERED_PHOTO = re.compile(r"\(\d+\)(?=\.[^.]+$)")
 MAX_SIDECAR_BYTES = 2 * 1024 * 1024
 
 
@@ -84,7 +84,10 @@ def matching_sidecar(path, root, photo_counts, album_counts, filenames, titles):
         groups.extend((exact, titled))
     for matches in groups:
         if len(matches) == 1:
-            return matches[0].metadata, ""
+            metadata = matches[0].metadata
+            if metadata["title"].casefold() not in {name, NUMBERED_PHOTO.sub("", name)}:
+                return {}, "The Takeout title and filename disagree. Check the photo metadata."
+            return metadata, ""
         if len(matches) > 1:
             break
     if exact or titled:
