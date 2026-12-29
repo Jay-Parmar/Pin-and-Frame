@@ -24,3 +24,5 @@ The Instagram test uses FFmpeg with the libx264 encoder to generate a silent syn
 The journal test runs without WebGL. Map tests cover local clusters, zoom, saved visibility and the fallback when the map fails to load. They check pin accessibility on desktop and mobile and verify that the archive only requests the street map when selected. An intercepted style fixture exercises the detailed map. The suite blocks external requests.
 
 The cross-trip review test switches destination trips, confirms that the old stop selection clears, and checks the resulting approval and unchanged import batch.
+
+The comparison test uses two visits to the same place. It checks that the reference pane only shows media from the chosen visit, verifies zoom and reset on a narrow screen, and closes both dialogs without changing the selection or approving anything. The story test also switches GPS filters and steps through a paused video. A map test searches a group of six overlapping places, including an accented name, and checks that Escape returns focus to the group.

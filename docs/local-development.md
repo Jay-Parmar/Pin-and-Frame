@@ -67,7 +67,16 @@ Choose the original Instagram JSON export ZIP or its extracted folder. The impor
 
 Each MP4 needs room for an exact local copy plus two WebP previews. The source size limit is 128 MiB per file. The original video can contain personal metadata. Protect the media folder and its backups. The importer decodes a frame locally for the previews. It leaves the video and audio codecs unchanged, so playback depends on the browser's codec support. H.264 MP4s are a good choice for Chrome and Edge.
 
-Open **Imports** and choose **Videos** or **Photos** under **Media type**. Select **With GPS** to narrow the results to entries with coordinates. Open a video to play or seek. Select **Add stop at GPS** when available, check the date and place, and approve the selection to show it in the archive. An unknown capture date can still have an Instagram publication date.
+Open **Imports** and choose **Videos** or **Photos** under **Media type**. Choose **With GPS** to see entries with coordinates. Select **Add stop at GPS** when available, check the date and place, and approve the selection to show it in the archive.
+
+### Check a location visually
+
+1. Choose **No GPS** in **To review**. If another copy in this batch has both coordinates, the item appears under **With GPS** instead.
+2. Select the items to check, a destination trip and a stop. Use **Compare photos** to see the selection alongside approved media from that visit. Left and right arrows browse approved items. Hold Shift to browse the selection.
+3. Open either image. Double-click or pinch to zoom, then drag to pan. On a video, **Inspect frame** pauses playback. The step buttons move by a tenth of a second. **Return to video** restores the player and leaves it paused.
+4. Close the preview and comparison to return to the selection. Check the visit date, especially when the same place appears twice. A posting date can be later than the visit. Only **Apply to selection** saves the assignment.
+
+On the archive map, select a stacked pin to see the places in that group. Groups of six or more include a search field. Escape returns to the pin. Select a trip on the timeline to follow its stops or choose **View trip media** to open the gallery for that trip.
 
 Run `check_media` to verify the previews and the checksum of each stored video. For video repair, use both `--include-videos` and `--repair-media` with the original export.
 

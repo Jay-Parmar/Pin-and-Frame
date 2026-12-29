@@ -1,5 +1,6 @@
-import { ArrowLeft, CalendarDays, ChevronRight, Heart, Images, Inbox, Map, MapPin, Plus, Route, Search, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, CalendarDays, ChevronRight, Heart, Images, Inbox, Map as MapIcon, Pencil, Plus, Route, Search, X } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArchiveCover, searchWords } from './ArchiveCover'
 import { formatDate, tripDates } from './catalog'
 import type { Pin, TimelineTrip, Trip, TripDetail, Visit } from './catalog'
 import { pageNumber } from './navigation'
@@ -37,26 +38,69 @@ interface TimelineProps {
   visitId: string | null
   onTrip: (id: string | null) => void
   onVisit: (visit: Visit) => void
+  onPhotos: () => void
+  onHighlight: (id: string | null) => void
+  pins: Pin[]
   loading: boolean
   error?: string
 }
 
-function Timeline({ trips, tripId, visits, visitId, onTrip, onVisit, loading, error }: TimelineProps) {
+const compactDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+function timelineDate(trip: Trip) {
+  if (trip.start_date.slice(0, 4) !== trip.end_date.slice(0, 4)) return tripDates(trip)
+  return compactDate.formatRange(new Date(trip.start_date), new Date(trip.end_date))
+}
+
+function TripSummary({ trip }: { trip: TimelineTrip }) {
+  return (
+    <small className="trip-summary">
+      <span><Route size={13} aria-hidden="true" />{trip.stop_count} {trip.stop_count === 1 ? 'stop' : 'stops'}</span>
+      {trip.photo_count > 0 && <span>
+        <Images size={13} aria-hidden="true" />{trip.photo_count.toLocaleString()} {trip.photo_count === 1 ? 'item' : 'items'}
+      </span>}
+    </small>
+  )
+}
+
+const Timeline = memo(function Timeline({ trips, tripId, visits, visitId, pins, onTrip, onVisit, onPhotos, onHighlight, loading, error }: TimelineProps) {
   const [search, setSearch] = useState('')
-  const matches = trips.filter(t => t.title.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))
+  const query = searchWords(search)
+  const matches = useMemo(() => query ? trips.filter(t => searchWords(t.title).includes(query)) : trips, [trips, query])
   const active = trips.find(t => t.id === tripId)
+  const [returnTo, setReturnTo] = useState<string | null>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const selected = useRef<HTMLButtonElement>(null)
+  const coverByPlace = useMemo(() => new Map(pins.map(p => [p.id, p.cover])), [pins])
+
+  useEffect(() => {
+    if (!returnTo) return
+    if (tripId === returnTo) {
+      back.current?.focus({ preventScroll: true })
+    } else if (!tripId) {
+      selected.current?.focus({ preventScroll: true })
+      selected.current?.scrollIntoView({ block: 'nearest' })
+      setReturnTo(null)
+    }
+  }, [returnTo, tripId])
+
   return (
     <aside className="timeline" aria-label="Trip timeline">
       <div className="timeline-top">
         {tripId ? (
           <div className="section-heading">
-            <button className="button quiet timeline-clear" onClick={() => onTrip(null)}><ArrowLeft size={16} />All trips</button>
-            <a href={'?view=trips&trip=' + tripId}>Edit trip</a>
+            <button ref={back} className="button quiet timeline-clear" onClick={() => { setReturnTo(tripId); onTrip(null) }}>
+              <ArrowLeft size={16} aria-hidden="true" />All trips
+            </button>
+            <a href={'?view=trips&trip=' + encodeURIComponent(tripId)}><Pencil size={13} aria-hidden="true" />Edit trip</a>
           </div>
         ) : (
           <>
-            <div className="section-heading"><h2>Trip timeline</h2><span>{trips.length}</span></div>
-            {trips.length > 5 && (
+            <div className="section-heading">
+              <h2>Trip timeline</h2>
+              <span role="status">{query ? `${matches.length} of ${trips.length}` : trips.length}</span>
+            </div>
+            {(trips.length > 5 || search) && (
               <div className="place-search">
                 <Search size={16} aria-hidden="true" />
                 <input aria-label="Search trips" type="search" placeholder="Find a trip…" value={search} onChange={e => setSearch(e.target.value)} />
@@ -68,38 +112,50 @@ function Timeline({ trips, tripId, visits, visitId, onTrip, onVisit, loading, er
       {loading && <p role="status" className="muted">Loading trips…</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {active ? (
-        <>
+        <div className="timeline-preview" key={active.id}>
           <div className="timeline-detail">
-            <h2>{active.title}</h2>
-            <p>{tripDates(active)}</p>
+            <ArchiveCover src={active.cover} fallback={<Route className="timeline-mark" size={108} strokeWidth={1} aria-hidden="true" />} />
+            <div className="timeline-caption">
+              <h2>{active.title}</h2>
+              <p>{tripDates(active)}</p>
+              <TripSummary trip={active} />
+            </div>
           </div>
-          <ol className="timeline-stops" key={active.id}>
+          {active.photo_count > 0 && (
+            <button type="button" className="timeline-media" onClick={onPhotos}>
+              <Images size={16} aria-hidden="true" />View trip media<ArrowUpRight size={16} aria-hidden="true" />
+            </button>
+          )}
+          <ol className="timeline-stops" aria-label="Trip stops">
             {!loading && !error && !visits.length && <li><a className="button" href={'?view=trips&trip=' + active.id}>Add a stop</a></li>}
             {visits.map(visit => (
               <li key={visit.id}>
-                <button className="timeline-stop" aria-pressed={visitId === visit.id} onClick={() => onVisit(visit)}>
+                <button className="timeline-stop" aria-pressed={visitId === visit.id} onClick={() => onVisit(visit)}
+                  onFocus={() => onHighlight(visit.place.id)} onBlur={() => onHighlight(null)}
+                  onMouseEnter={() => onHighlight(visit.place.id)} onMouseLeave={() => onHighlight(null)}>
                   <span className="stop-number">{visit.position}</span>
                   <span className="timeline-trip-details"><strong>{visit.place.name}</strong><small>{formatDate(visit.visited_on)}</small></span>
+                  {coverByPlace.get(visit.place.id) && <ArchiveCover src={coverByPlace.get(visit.place.id)} />}
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ol>
-        </>
+        </div>
       ) : (
         <ol className="timeline-trips">
-          {!loading && !error && !matches.length && <li className="muted">No trips in this view.</li>}
+          {!loading && !error && !matches.length && <li className="muted">{query ? 'No matching trips.' : 'No trips in this view.'}</li>}
           {matches.map((trip, i) => (
             <li key={trip.id}>
               {(i === 0 || matches[i - 1].start_date.slice(0, 4) !== trip.start_date.slice(0, 4)) && <h3>{trip.start_date.slice(0, 4)}</h3>}
-              <button className="timeline-trip" onClick={() => onTrip(trip.id)}>
+              <button className="timeline-trip" ref={returnTo === trip.id ? selected : null}
+                onClick={() => { setReturnTo(trip.id); onTrip(trip.id) }}>
                 <span className="timeline-trip-icon">
-                  {trip.cover ? <img src={trip.cover} alt="" decoding="async" loading="lazy" /> : <CalendarDays size={21} aria-hidden="true" />}
+                  <ArchiveCover src={trip.cover} fallback={<CalendarDays size={21} aria-hidden="true" />} />
                 </span>
                 <span className="timeline-trip-details">
-                  <strong>{trip.title}</strong><small>{tripDates(trip)}</small>
-                  <small className="trip-summary"><Route size={13} aria-hidden="true" />{trip.stop_count} {trip.stop_count === 1 ? 'stop' : 'stops'}
-                    <Images size={13} aria-hidden="true" />{trip.photo_count}</small>
+                  <strong>{trip.title}</strong><small title={tripDates(trip)}>{timelineDate(trip)}</small>
+                  <TripSummary trip={trip} />
                 </span>
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
@@ -109,16 +165,17 @@ function Timeline({ trips, tripId, visits, visitId, onTrip, onVisit, loading, er
       )}
     </aside>
   )
-}
+})
 
-function PlaceDirectory({ pins, selected, onSelect }: {
+const PlaceDirectory = memo(function PlaceDirectory({ pins, selected, onSelect, onHighlight }: {
   pins: Pin[]
   selected: string | null
   onSelect: (id: string) => void
+  onHighlight: (id: string | null) => void
 }) {
   const [search, setSearch] = useState('')
-  const query = search.trim().toLocaleLowerCase()
-  const visible = pins.filter((pin) => pin.name.toLocaleLowerCase().includes(query))
+  const query = searchWords(search)
+  const visible = useMemo(() => query ? pins.filter((pin) => searchWords(pin.name).includes(query)) : pins, [pins, query])
 
   return (
     <div className="place-directory">
@@ -133,10 +190,12 @@ function PlaceDirectory({ pins, selected, onSelect }: {
         <ul className="place-list" aria-label="Places">
           {visible.map((pin) => (
             <li key={pin.id}>
-              <button className="button" aria-pressed={selected === pin.id} onClick={() => onSelect(pin.id)}>
-                {pin.cover ? <img alt="" src={pin.cover} loading="lazy" decoding="async"/> : <MapPin size={17} aria-hidden="true" />}
+              <button className="button" aria-pressed={selected === pin.id} onClick={() => onSelect(pin.id)}
+                onFocus={() => onHighlight(pin.id)} onBlur={() => onHighlight(null)}
+                onMouseEnter={() => onHighlight(pin.id)} onMouseLeave={() => onHighlight(null)}>
+                <span className="place-cover"><ArchiveCover src={pin.cover} /></span>
                 <span className="place-name">{pin.name}</span>
-                <span className="place-count">{pin.photo_count}</span>
+                <span className="place-count">{pin.photo_count.toLocaleString()}</span>
               </button>
             </li>
           ))}
@@ -144,7 +203,7 @@ function PlaceDirectory({ pins, selected, onSelect }: {
       ) : <p className="muted" role="status">No places match your search.</p>}
     </div>
   )
-}
+})
 
 export function ArchivePage({ params, change }: { params: URLSearchParams; change: ChangeQuery }) {
   const year = params.get('year')
@@ -153,6 +212,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
   const visitId = params.get('visit')
   const page = pageNumber(params)
   const galleryAnchor = useRef<HTMLDivElement>(null)
+  const [highlighted, setHighlighted] = useState<string | null>(null)
   const revealGallery = useRef(false)
   const trips = useList<TimelineTrip>('trips/?covers=1')
   const { data: pending, reload: refreshPending } = useApi<{ pending_count: number; run: string | null }>('imports/summary/')
@@ -240,16 +300,27 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
     scrollToGallery(galleryAnchor.current)
   }, [activePlace, visitId])
 
-  function choosePlace(id: string, visit: string | null = null) {
+  const choosePlace = useCallback((id: string, visit: string | null = null) => {
+    setHighlighted(null)
     if (id === placeId && visit === visitId) scrollToGallery(galleryAnchor.current)
     else revealGallery.current = true
     change({ place: id, visit, page: null })
-  }
+  }, [change, placeId, visitId])
 
-  function chooseTrip(id: string | null) {
+  const chooseVisit = useCallback((visit: Visit) => choosePlace(visit.place.id, visit.id), [choosePlace])
+  const chooseTrip = useCallback((id: string | null) => {
+    setHighlighted(null)
     change({ trip: id, place: null, visit: null, page: null })
     if (!library) document.querySelector('.map-panel')?.scrollIntoView({block: 'nearest'})
-  }
+  }, [change, library])
+
+  const showTripMedia = useCallback(() => {
+    change({ layout: 'photos', sort: 'oldest', page: null, place: null, visit: null, q: null, favorite: null, media_type: null })
+    requestAnimationFrame(() => {
+      libraryAnchor.current?.focus({ preventScroll: true })
+      libraryAnchor.current?.scrollIntoView({ block: 'start' })
+    })
+  }, [change])
 
   const empty = trips.data?.length === 0 && !year && !tripId && !placeId
   const visitFilter = activePlace && (placeVisits.length > 1 || visitId) && (
@@ -308,7 +379,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
           <div className="archive-toolbar">
             <div className="view-switch" role="group" aria-label="Archive view">
               <button aria-pressed={!library} onClick={() => change({ layout: null, page: null, q: null, favorite: null, sort: null, media_type: null })}>
-                <Map size={17} aria-hidden="true" />Map
+                <MapIcon size={17} aria-hidden="true" />Map
               </button>
               <button aria-pressed={library} aria-label="Photos" onClick={showLibrary}>
                 <Images size={17} aria-hidden="true" />Photos &amp; videos
@@ -338,7 +409,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
             <div className="actions invalid-scope"><p role="status">This selection is unavailable.</p><button className="button" onClick={reset}>Reset filters</button></div>
           )}
           {library ? (
-            <div className="library-anchor" ref={libraryAnchor}>
+            <div className="library-anchor" ref={libraryAnchor} tabIndex={-1}>
               <div className="library-tools">
                 <form role="search" className="photo-search" key={search} onSubmit={(event) => {
                   event.preventDefault()
@@ -373,7 +444,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
           ) : (
             <div className="archive-layout">
               <section className="map-panel" aria-label="Places on the map">
-                <SafeTravelMap points={pins.data ?? emptyPins} stops={visibleVisits} selected={placeId} onSelect={choosePlace} />
+                <SafeTravelMap points={pins.data ?? emptyPins} stops={visibleVisits} selected={placeId} highlighted={highlighted} onSelect={choosePlace} />
                 {pins.loading && <p role="status" className="muted map-footer">Loading places…</p>}
                 {pins.data?.length === 0 && (
                   <div className="actions map-footer">
@@ -392,12 +463,12 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                     </Gallery>
                   </div>
                 ) : (
-                <Timeline trips={timeline.data ?? []} tripId={tripId} visits={visibleVisits} visitId={visitId}
-                  loading={timeline.loading || trip.loading} error={timeline.error || trips.error || trip.error}
-                  onTrip={chooseTrip} onVisit={(visit) => choosePlace(visit.place.id, visit.id)} />
+                  <Timeline trips={timeline.data ?? []} tripId={tripId} visits={visibleVisits} visitId={visitId} pins={pins.data ?? emptyPins}
+                    loading={timeline.loading || trip.loading} error={timeline.error || trips.error || trip.error}
+                    onTrip={chooseTrip} onVisit={chooseVisit} onHighlight={setHighlighted} onPhotos={showTripMedia} />
                 )}
               </div>
-              {pins.data && pins.data.length > 0 && <PlaceDirectory pins={pins.data} selected={placeId} onSelect={choosePlace} />}
+              {pins.data && pins.data.length > 0 && <PlaceDirectory pins={pins.data} selected={placeId} onSelect={choosePlace} onHighlight={setHighlighted} />}
             </div>
           )}
         </>

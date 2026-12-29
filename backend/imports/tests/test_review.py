@@ -72,6 +72,11 @@ class ImportReviewTests(APITestCase):
         self.assertEqual(items(media_type="photo")["count"], 32)
         self.assertEqual(items(media_type="video")["count"], 2)
         self.assertEqual(items(gps=1)["count"], 1)
+        self.assertEqual(items(gps=0)["count"], 33)
+        self.assertEqual(items(gps=0, media_type="video")["count"], 1)
+        unlocated = items(status="pending", unique=1, gps=0)
+        self.assertEqual(unlocated["count"], 1)
+        self.assertEqual(unlocated["results"][0]["name"], "sample.jpg")
         self.assertEqual(items(gps=1, media_type="photo")["count"], 0)
         self.assertEqual(items(status="approved", media_type="video")["count"], 0)
         matched = items(status="pending", unique=1, media_type="video", gps=1)
@@ -83,8 +88,18 @@ class ImportReviewTests(APITestCase):
         self.assertEqual(summary["counts"]["failed"], 1)
         self.assertEqual(summary["counts"]["skipped"], 1)
 
+    def test_incomplete_coordinates_and_other_batches_do_not_hide_an_unlocated_item(self):
+        self.run.items.update(latitude=0)
+        other = ImportRun.objects.create(trip=self.trip, source=ImportRun.Source.DEVICE)
+        other.items.create(
+            photo=self.photo, result="reused", name="other.jpg", latitude=0, longitude=0,
+        )
+        params = {"status": "pending", "unique": 1, "gps": 0}
+        self.assertEqual(self.client.get(self.items_url, params).data["count"], 1)
+        self.assertEqual(self.client.get(self.items_url, params | {"gps": 1}).data["count"], 0)
+
     def test_invalid_media_and_gps_filters_are_rejected(self):
-        for key, value in (("media_type", "audio"), ("media_type", ""), ("gps", "0"), ("gps", "")):
+        for key, value in (("media_type", "audio"), ("media_type", ""), ("gps", "2"), ("gps", "")):
             with self.subTest(key=key, value=value):
                 response = self.client.get(self.items_url, {key: value})
                 self.assertEqual(response.status_code, 400)
