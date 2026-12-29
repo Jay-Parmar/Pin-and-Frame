@@ -1,6 +1,9 @@
 import json
 import re
+import zlib
+from contextlib import contextmanager
 from datetime import datetime
+from lzma import LZMAError
 from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
@@ -64,6 +67,7 @@ def original_timestamp(timestamp):
 
 def media_items(post, root, lookup):
     if not isinstance(post, dict) or not isinstance(post.get("media"), list):
+        yield SourceImage("Instagram post", issue="The post has no valid media list.")
         return
     for media in post["media"]:
         if not isinstance(media, dict):
@@ -136,6 +140,15 @@ def manifest_items(paths, lookup):
             yield from media_items(post, root, lookup)
 
 
+@contextmanager
+def open_member(archive, info):
+    try:
+        with archive.open(info) as member:
+            yield member
+    except (EOFError, LZMAError, zlib.error):
+        raise SourceError("Instagram ZIP entry could not be read.") from None
+
+
 def instagram_items(source):
     if source.is_dir():
         paths = (
@@ -160,7 +173,7 @@ def instagram_items(source):
 
             def lookup(path):
                 info = members.get(path)
-                return (lambda: archive.open(info)) if info else None
+                return (lambda: open_member(archive, info)) if info else None
 
             yield from manifest_items(members, lookup)
     except (OSError, BadZipFile, ValueError):

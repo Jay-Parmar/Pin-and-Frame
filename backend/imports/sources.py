@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import isfinite
@@ -15,7 +16,7 @@ class SourceError(ValueError):
 @dataclass(frozen=True)
 class SourceImage:
     name: str
-    open_file: Callable[[], BinaryIO] | None = None
+    open_file: Callable[[], AbstractContextManager[BinaryIO]] | None = None
     caption: str = ""
     captured_on: date | None = None
     captured_at: datetime | None = None
@@ -28,6 +29,8 @@ class SourceImage:
 
 
 def coordinates(latitude, longitude):
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        return None, None
     try:
         latitude, longitude = float(latitude), float(longitude)
     except (ValueError, TypeError, OverflowError):
@@ -38,6 +41,8 @@ def coordinates(latitude, longitude):
 
 
 def unix_timestamp(value):
+    if isinstance(value, bool):
+        return None
     try:
         seconds = float(value)
         return datetime.fromtimestamp(seconds, tz=timezone.utc) if isfinite(seconds) else None

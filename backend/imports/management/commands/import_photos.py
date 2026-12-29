@@ -2,6 +2,7 @@ from datetime import date
 from pathlib import Path
 from uuid import UUID
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from catalog.models import Trip
@@ -39,6 +40,9 @@ class Command(BaseCommand):
         instagram_zip = source == ImportRun.Source.INSTAGRAM and root.is_file() and root.suffix.lower() == ".zip"
         if not root.is_dir() and not instagram_zip:
             raise CommandError("Choose an extracted source folder or an Instagram ZIP.")
+        media = Path(settings.MEDIA_ROOT).resolve()
+        if root.is_relative_to(media) or media.is_relative_to(root):
+            raise CommandError("Choose a source separate from the generated photo folder.")
         try:
             target_trip = Trip.objects.get(pk=trip)
         except Trip.DoesNotExist:

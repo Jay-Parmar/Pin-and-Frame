@@ -68,6 +68,24 @@ class TakeoutTests(TestCase):
         self.assertEqual(items["photo(1).jpg"].longitude, 2)
         self.assertIsNone(items["photo.jpg"].longitude)
 
+    def test_conflicting_name_and_title_do_not_assign_another_photos_date_or_gps(self):
+        self.photo("Album", "first.jpg")
+        self.photo("Album", "second.jpg")
+        self.sidecar("Album", "first.jpg.supplemental-metadata.json", "second.jpg", 4)
+
+        items = {item.name: item for item in takeout_items(self.root)}
+        self.assertIn("disagree", items["first.jpg"].issue)
+        for item in items.values():
+            self.assertIsNone(item.longitude)
+            self.assertIsNone(item.captured_at)
+
+    def test_truncated_sidecar_name_still_matches_by_title(self):
+        self.photo("Album", "Trip with a long name.jpg")
+        self.sidecar("Album", "Trip with a lo.json", "Trip with a long name.jpg", 4)
+        (item,) = takeout_items(self.root)
+        self.assertEqual(item.longitude, 4)
+        self.assertFalse(item.issue)
+
     def test_does_not_apply_one_sidecar_to_colliding_photos_in_the_same_album(self):
         local = "part-1/Takeout/Google Photos/Album"
         split = "part-2/Takeout/Google Photos/Album"

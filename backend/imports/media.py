@@ -19,6 +19,7 @@ register_heif_opener()
 MAX_SOURCE_BYTES = 128 * 1024 * 1024
 COPY_CHUNK_BYTES = 1024 * 1024
 PHOTO_FORMATS = ("JPEG", "PNG", "WEBP", "HEIF")
+EXIF_ERRORS = (OSError, TypeError, ValueError, ZeroDivisionError, OverflowError)
 
 
 def copy_source(open_file):
@@ -62,8 +63,8 @@ def exif_date(timestamp, offset):
     return value.date(), captured_at
 
 
-def gps_degrees(values, direction):
-    if not values or len(values) != 3 or direction not in {"N", "E", "S", "W"}:
+def gps_degrees(values, direction, directions):
+    if not isinstance(values, (tuple, list)) or len(values) != 3 or direction not in directions:
         return None
     try:
         degrees, minutes, seconds = map(float, values)
@@ -78,16 +79,27 @@ def gps_degrees(values, direction):
 def with_file_metadata(item, image, *, use_matching_local_date=False):
     try:
         exif = image.getexif()
-        camera = exif.get_ifd(ExifTags.IFD.Exif)
-        gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
-        timestamp = camera.get(36867) or exif.get(36867) or camera.get(36868)
-        offset = camera.get(36881) or exif.get(36881)
-        captured_on, captured_at = exif_date(timestamp, offset)
-        latitude, longitude = coordinates(
-            gps_degrees(gps.get(2), gps.get(1)), gps_degrees(gps.get(4), gps.get(3))
-        )
-    except (OSError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+    except EXIF_ERRORS:
         return item
+    try:
+        camera = exif.get_ifd(ExifTags.IFD.Exif)
+        tags = ExifTags.Base
+        timestamp = camera.get(tags.DateTimeOriginal) or exif.get(tags.DateTimeOriginal)
+        offset = camera.get(tags.OffsetTimeOriginal) or exif.get(tags.OffsetTimeOriginal)
+        if not timestamp:
+            timestamp = camera.get(tags.DateTimeDigitized) or exif.get(tags.DateTimeDigitized)
+            offset = camera.get(tags.OffsetTimeDigitized) or exif.get(tags.OffsetTimeDigitized)
+        captured_on, captured_at = exif_date(timestamp, offset)
+    except EXIF_ERRORS:
+        timestamp = captured_on = captured_at = None
+    try:
+        gps = exif.get_ifd(ExifTags.IFD.GPSInfo)
+        latitude, longitude = coordinates(
+            gps_degrees(gps.get(2), gps.get(1), ("N", "S")),
+            gps_degrees(gps.get(4), gps.get(3), ("E", "W")),
+        )
+    except EXIF_ERRORS:
+        latitude = longitude = None
 
     capture_text = timestamp if isinstance(timestamp, str) else ""
     if item.captured_on is not None:
