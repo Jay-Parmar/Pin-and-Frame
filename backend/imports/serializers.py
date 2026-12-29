@@ -1,33 +1,38 @@
-from math import asin, cos, radians, sin, sqrt
-
 from rest_framework import serializers
 
 from catalog.models import Photo, Visit
 from catalog.serializers import PhotoSerializer
 
 from .models import ImportItem, ImportRun
+from .review import review_token, suggest_visit
 
 
 class ImportRunSerializer(serializers.ModelSerializer):
     counts = serializers.SerializerMethodField()
+    review_counts = serializers.SerializerMethodField()
 
     class Meta:
         model = ImportRun
-        fields = ["id", "source", "trip", "status", "created_at", "finished_at", "counts"]
+        fields = [
+            "id", "source", "trip", "status", "created_at", "finished_at", "counts", "review_counts",
+        ]
 
     def get_counts(self, run):
         return {result: getattr(run, result) for result in ImportItem.Result.values}
 
+    def get_review_counts(self, run):
+        return {state: getattr(run, state) for state in Photo.State.values}
+
 
 class ReviewPhotoSerializer(PhotoSerializer):
+    review_token = serializers.SerializerMethodField()
+    assigned_trip = serializers.UUIDField(source="visit.trip_id", read_only=True, allow_null=True)
+
     class Meta(PhotoSerializer.Meta):
-        fields = [*PhotoSerializer.Meta.fields, "state"]
+        fields = [*PhotoSerializer.Meta.fields, "state", "review_token", "assigned_trip"]
 
-
-def distance_km(lat_a, lon_a, lat_b, lon_b):
-    lat_a, lon_a, lat_b, lon_b = map(radians, (lat_a, lon_a, lat_b, lon_b))
-    value = sin((lat_b - lat_a) / 2) ** 2 + cos(lat_a) * cos(lat_b) * sin((lon_b - lon_a) / 2) ** 2
-    return 12742 * asin(min(1, sqrt(value)))
+    def get_review_token(self, photo):
+        return review_token(photo)
 
 
 class ImportItemSerializer(serializers.ModelSerializer):
@@ -50,37 +55,30 @@ class ImportItemSerializer(serializers.ModelSerializer):
         if item.photo is None or item.photo.state != Photo.State.PENDING:
             return None, None
         visits = self.context["candidate_visits"]
-        if item.latitude is not None and item.longitude is not None:
-            nearby = [
-                visit for visit in visits
-                if distance_km(
-                    item.latitude, item.longitude, visit.place.latitude, visit.place.longitude
-                ) <= 5
-            ]
-            same_day = [visit for visit in nearby if visit.visited_on == item.captured_on]
-            matches = same_day or nearby
-            reason = "Nearby GPS"
-        else:
-            day = item.captured_on
-            reason = "Capture date"
-            if day is None and item.published_at is not None:
-                day = item.published_at.date()
-                reason = "Instagram publication date"
-            matches = [visit for visit in visits if visit.visited_on == day]
-        if len(matches) == 1:
-            return matches[0].pk, reason
-        return None, None
+        match, reason = suggest_visit(item, visits, item.photo.captured_on)
+        if match and any(
+            suggest_visit(other, visits, item.photo.captured_on)[0] != match
+            for other in getattr(item.photo, "observations", [])
+            if other.pk != item.pk
+        ):
+            return None, None
+        return match, reason
 
 
 class ReviewSerializer(serializers.Serializer):
-    run = serializers.PrimaryKeyRelatedField(queryset=ImportRun.objects.all(), required=False)
     photo_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=200
     )
     state = serializers.ChoiceField(choices=Photo.State.choices)
+    run = serializers.PrimaryKeyRelatedField(
+        queryset=ImportRun.objects.all(), pk_field=serializers.UUIDField(), required=False
+    )
+    review_tokens = serializers.DictField(
+        child=serializers.CharField(max_length=32), required=False
+    )
     confirm_other_trip = serializers.BooleanField(required=False, default=False)
     visit = serializers.PrimaryKeyRelatedField(
-        queryset=Visit.objects.all(), allow_null=True, required=False
+        queryset=Visit.objects.all(), pk_field=serializers.UUIDField(), allow_null=True, required=False
     )
     captured_on = serializers.DateField(allow_null=True, required=False)
 
@@ -90,4 +88,7 @@ class ReviewSerializer(serializers.Serializer):
         if approved != assigned:
             message = "Choose a visit to approve photos." if approved else "Clear the visit before changing the state."
             raise serializers.ValidationError({"visit": message})
+        tokens = values.get("review_tokens")
+        if tokens is not None and set(tokens) != set(map(str, values["photo_ids"])):
+            raise serializers.ValidationError({"review_tokens": "Include a version for each selected photo."})
         return values
