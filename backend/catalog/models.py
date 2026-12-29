@@ -78,6 +78,7 @@ class Photo(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     sha256 = models.CharField(max_length=64, unique=True)
     caption = models.TextField(blank=True)
+    favorite = models.BooleanField(default=False)
     captured_at = models.DateTimeField(null=True, blank=True)
     captured_on = models.DateField(null=True, blank=True)
     width = models.PositiveIntegerField()
