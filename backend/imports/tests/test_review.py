@@ -145,6 +145,78 @@ class ImportReviewTests(APITestCase):
         existing.refresh_from_db()
         self.assertEqual(existing.visit, self.visit)
 
+    def test_explicit_destination_approves_without_rewriting_the_source_batch(self):
+        trip = Trip.objects.create(title="Second trip", start_date=self.day, end_date=self.day)
+        stop = Visit.objects.create(trip=trip, place=self.place, visited_on=self.day, position=1)
+        item_id = self.run.items.get().pk
+        request = self.review_payload() | {"visit": str(stop.pk), "visit_version": stop.assignment_version}
+        for override in ({}, {"destination_trip": str(self.trip.pk)}, {"destination_trip": "invalid"}):
+            with self.subTest(override=override):
+                response = self.client.post(self.review_url, request | override, format="json")
+                self.assertEqual(response.status_code, 400)
+
+        request["destination_trip"] = str(trip.pk)
+        empty = ImportRun.objects.create(trip=trip, source="device")
+        for override, expected in (
+            ({"run": str(empty.pk)}, 400),
+            ({"visit_version": "old"}, 409),
+            ({"review_tokens": {str(self.photo.pk): "old"}}, 409),
+        ):
+            with self.subTest(override=override):
+                response = self.client.post(self.review_url, request | override, format="json")
+                self.assertEqual(response.status_code, expected)
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.state, Photo.State.PENDING)
+
+        response = self.client.post(self.review_url, request, format="json")
+        self.assertEqual(response.data, {"updated": 1})
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.trip_id, self.trip.pk)
+        self.assertEqual(self.run.items.get().pk, item_id)
+        self.assertFalse(empty.items.exists())
+        item = self.client.get(self.items_url, {"status": "approved"}).json()["results"][0]
+        self.assertEqual(item["photo"]["assigned_trip"], str(trip.pk))
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.visit, stop)
+
+    def test_explicit_destination_requires_confirmation_to_move_an_approved_photo(self):
+        self.photo.state = Photo.State.APPROVED
+        self.photo.visit = self.visit
+        self.photo.save()
+        trip = Trip.objects.create(title="Second trip", start_date=self.day, end_date=self.day)
+        stop = Visit.objects.create(trip=trip, place=self.place, visited_on=self.day, position=1)
+        request = self.review_payload("approved") | {
+            "destination_trip": str(trip.pk), "visit": str(stop.pk), "visit_version": stop.assignment_version,
+        }
+        self.assertEqual(self.client.post(self.review_url, request, format="json").status_code, 409)
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.visit, self.visit)
+
+        confirmed = request | {"confirm_other_trip": True}
+        self.assertEqual(self.client.post(self.review_url, confirmed, format="json").data, {"updated": 1})
+        self.assertEqual(self.client.post(self.review_url, confirmed, format="json").status_code, 409)
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.visit, stop)
+
+        # Moving between stops on the same destination trip does not change trips.
+        next_stop = Visit.objects.create(trip=trip, place=self.place, visited_on=self.day, position=2)
+        same_trip = self.review_payload("approved") | {
+            "destination_trip": str(trip.pk), "visit": str(next_stop.pk), "visit_version": next_stop.assignment_version,
+        }
+        self.assertEqual(self.client.post(self.review_url, same_trip, format="json").data, {"updated": 1})
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.visit, next_stop)
+
+    def test_destination_is_only_valid_for_approval(self):
+        for state in ("ignored", "pending"):
+            with self.subTest(state=state):
+                payload = self.review_payload(state=state) | {"destination_trip": str(self.trip.pk)}
+                response = self.client.post(self.review_url, payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("destination_trip", response.data)
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.state, Photo.State.PENDING)
+
     def test_cross_trip_confirmation_cannot_override_a_stale_selection(self):
         request = self.review_payload()
         other_trip = Trip.objects.create(title="Other", start_date=self.day, end_date=self.day)

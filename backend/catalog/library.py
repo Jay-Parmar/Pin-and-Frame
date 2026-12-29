@@ -8,6 +8,7 @@ from .serializers import GalleryFilters, PhotoSerializer
 
 class LibraryFilters(GalleryFilters):
     place = serializers.UUIDField(required=False)
+    media_type = serializers.ChoiceField(choices=["photo", "video"], required=False)
     q = serializers.CharField(max_length=120, required=False, allow_blank=True)
     favorite = serializers.BooleanField(required=False)
     sort = serializers.ChoiceField(choices=["newest", "oldest"], default="newest")
@@ -16,11 +17,14 @@ class LibraryFilters(GalleryFilters):
 class LibraryPhotoSerializer(PhotoSerializer):
     trip = serializers.UUIDField(source="visit.trip_id")
     trip_title = serializers.CharField(source="visit.trip.title")
+    visited_on = serializers.DateField(source="visit.visited_on")
     place = serializers.UUIDField(source="visit.place_id")
     place_name = serializers.CharField(source="visit.place.name")
 
     class Meta(PhotoSerializer.Meta):
-        fields = [*PhotoSerializer.Meta.fields, "favorite", "trip", "trip_title", "place", "place_name"]
+        fields = [
+            *PhotoSerializer.Meta.fields, "favorite", "trip", "trip_title", "visited_on", "place", "place_name",
+        ]
         read_only_fields = fields
 
 
@@ -39,6 +43,10 @@ class PhotoLibrary(ListAPIView):
         filters.is_valid(raise_exception=True)
         values = filters.validated_data
         photos = approved_photos()
+        if values.get("media_type") == "video":
+            photos = photos.exclude(video_key="")
+        elif values.get("media_type") == "photo":
+            photos = photos.filter(video_key="")
         for key, field in (
             ("place", "visit__place_id"),
             ("visit", "visit_id"),

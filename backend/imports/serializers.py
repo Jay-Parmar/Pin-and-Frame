@@ -83,6 +83,7 @@ class ReviewSerializer(serializers.Serializer):
     )
     review_tokens = serializers.DictField(child=serializers.CharField(max_length=32))
     confirm_other_trip = serializers.BooleanField(required=False, default=False)
+    destination_trip = serializers.UUIDField(required=False)
     visit = serializers.UUIDField(allow_null=True, required=False)
     visit_version = serializers.CharField(max_length=32, required=False)
     captured_on = serializers.DateField(allow_null=True, required=False)
@@ -90,6 +91,8 @@ class ReviewSerializer(serializers.Serializer):
     def validate(self, values):
         approved = values["state"] == Photo.State.APPROVED
         assigned = values.get("visit") is not None
+        if not approved and "destination_trip" in values:
+            raise serializers.ValidationError({"destination_trip": "Choose a destination only when approving photos."})
         if approved != assigned:
             message = "Choose a visit to approve photos." if approved else "Clear the visit before changing the state."
             raise serializers.ValidationError({"visit": message})
