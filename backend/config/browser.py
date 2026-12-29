@@ -36,7 +36,7 @@ class JournalBrowserTest(LiveServerTestCase):
         get_user_model().objects.create_superuser("traveller", password="test-only-password")
 
     @asynccontextmanager
-    async def signed_in_page(self, *, render_map=False):
+    async def signed_in_page(self, *, render_map=False, fail_map_chunk=False):
         async with async_playwright() as playwright:
             args = ["--use-angle=swiftshader"] if render_map else ["--disable-webgl"]
             browser = await playwright.chromium.launch(channel="msedge", args=args)
@@ -44,7 +44,9 @@ class JournalBrowserTest(LiveServerTestCase):
             page.set_default_timeout(10000)
 
             async def local_only(route):
-                if route.request.url.startswith(self.live_server_url + "/"):
+                if fail_map_chunk and "/assets/TravelMap-" in route.request.url:
+                    await route.abort()
+                elif route.request.url.startswith(self.live_server_url + "/"):
                     await route.continue_()
                 elif render_map and route.request.url == "https://tiles.openfreemap.org/styles/positron":
                     await route.fulfill(
@@ -60,9 +62,22 @@ class JournalBrowserTest(LiveServerTestCase):
             await page.get_by_label("Password", exact=True).fill("test-only-password")
             await page.get_by_role("button", name="Sign in").click()
             try:
+                await page.get_by_role("navigation", name="Main navigation").wait_for()
                 yield page
             finally:
                 await browser.close()
+
+    async def create_stop(self):
+        start = date(2026, 10, 1)
+        trip = await Trip.objects.acreate(title="October drive", start_date=start, end_date=date(2026, 10, 4))
+        place = await Place.objects.acreate(name="Pier", latitude=10, longitude=5)
+        return await Visit.objects.acreate(trip=trip, place=place, position=1, visited_on=start)
+
+    async def import_photo(self, visit):
+        await sync_to_async(call_command)(
+            "import_photos", str(self.source), source="device", trip=visit.trip_id, stdout=StringIO()
+        )
+        return await Photo.objects.aget()
 
     async def test_map_controls_leave_corner_pins_clickable(self):
         day = date(2025, 8, 2)
@@ -79,6 +94,170 @@ class JournalBrowserTest(LiveServerTestCase):
                 await fit.click()
                 await panel.get_by_role("button", name=name).click()
                 await expect(page.get_by_role("heading", name=name)).to_be_visible()
+
+    async def test_map_preference_and_year_scoped_cover(self):
+        visit = await self.create_stop()
+        await Trip.objects.filter(pk=visit.trip_id).aupdate(end_date=date(2027, 1, 2))
+        photo = await self.import_photo(visit)
+        await Photo.objects.filter(pk=photo.pk).aupdate(visit=visit, state=Photo.State.APPROVED)
+        async with self.signed_in_page() as page:
+            toggle = page.get_by_role("checkbox", name="Show map", exact=True)
+            await toggle.uncheck()
+            await expect(page.get_by_role("region", name="Travel map")).not_to_be_visible()
+            requests = []
+            page.on("request", lambda req: requests.append(req.url))
+            await page.reload()
+            await expect(toggle).not_to_be_checked()
+            trip = page.get_by_role("button", name="October drive")
+            await expect(trip.locator("img")).to_be_visible()
+            await page.get_by_label("Filter by year").select_option("2027")
+            await expect(trip).to_be_visible()
+            await expect(trip.locator("img")).to_have_count(0)
+            await page.get_by_label("Filter by year").select_option("2026")
+            await page.get_by_role("list", name="Places").get_by_role("button", name="Pier").click()
+            await expect(page.get_by_role("button", name="Open photo 1,")).to_be_visible()
+            await page.get_by_role("link", name="Trips", exact=True).click()
+            await trip.click()
+            await page.get_by_role("button", name="Add stop").click()
+            await page.get_by_role("button", name="Pick on map").click()
+            await expect(toggle).not_to_be_checked()
+            await expect(page.get_by_label("Latitude")).to_be_editable()
+            self.assertFalse(any("/assets/TravelMap-" in url or "openfreemap.org" in url for url in requests))
+
+    async def test_trip_draft_and_stale_stop(self):
+        visit = await self.create_stop()
+        async with self.signed_in_page() as page:
+            await page.get_by_role("link", name="Trips", exact=True).click()
+            await page.get_by_role("button", name="October drive").click()
+            await page.get_by_text("Import photos for this trip").click()
+            await page.get_by_role("checkbox", name="Check and repair existing photo copies").check()
+            await page.get_by_role("button", name="Use trip dates").click()
+            await expect(page.locator("code.command")).to_contain_text("--to-date 2026-10-04 --repair-media")
+            await page.get_by_role("button", name="Edit Pier stop").click()
+            day = page.get_by_label("Visit date")
+            await day.fill("2026-10-02")
+            await page.get_by_role("button", name="Edit saved place").click()
+            await page.get_by_label("Place name").fill("New pier")
+            await page.get_by_role("button", name="Save place").click()
+            await expect(page.get_by_text("Place updated", exact=False)).to_be_visible()
+            await expect(day).to_have_value("2026-10-02")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            await page.go_back()
+            await expect(page).to_have_url(self.live_server_url + "/?view=trips&trip=" + str(visit.trip_id))
+            await expect(day).to_have_value("2026-10-02")
+            await page.get_by_role("button", name="Save stop").click()
+            edit = page.get_by_role("button", name="Edit New pier stop")
+            await expect(edit).to_be_enabled()
+            await edit.click()
+            await day.fill("2026-10-03")
+            other = await Place.objects.acreate(name="Bay", latitude=1, longitude=1)
+            await Visit.objects.filter(pk=visit.pk).aupdate(place=other)
+            await page.get_by_role("button", name="Save stop").click()
+            await expect(page.get_by_role("alert")).to_contain_text("changed")
+            await expect(day).to_have_value("2026-10-03")
+            await visit.arefresh_from_db()
+            self.assertEqual(visit.place_id, other.id)
+            self.assertEqual(visit.visited_on, date(2026, 10, 2))
+
+    async def test_review_draft_and_changed_destination(self):
+        visit = await self.create_stop()
+        photo = await self.import_photo(visit)
+        await self.import_photo(visit)
+        async with self.signed_in_page() as page:
+            await page.get_by_role("link", name="1 to review").click()
+            await page.get_by_role("button", name="Add stop", exact=True).click()
+            name = page.get_by_label("Place name")
+            await name.fill("Draft stop")
+            for label in ["Refresh", "Approved", "Sign out"]:
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                await page.get_by_role("button", name=label).click()
+                await expect(name).to_have_value("Draft stop")
+            batch = page.get_by_label("Import batch")
+            original = await batch.input_value()
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            await batch.select_option(index=1)
+            await expect(batch).to_have_value(original)
+            await expect(name).to_have_value("Draft stop")
+            page.once("dialog", lambda dialog: dialog.accept())
+            await page.get_by_role("button", name="Refresh").click()
+            await expect(name).not_to_be_visible()
+            await page.get_by_label("Select this page").check()
+            await page.get_by_label("Assign to stop").select_option(index=1)
+            await Place.objects.filter(pk=visit.place_id).aupdate(name="Updated pier")
+            await page.get_by_role("button", name="Apply to selection").click()
+            await expect(page.get_by_role("alert")).to_contain_text("stop changed")
+            await photo.arefresh_from_db()
+            self.assertEqual(photo.state, Photo.State.PENDING)
+
+    async def create_two_pages_of_favorites(self):
+        visit = await self.create_stop()
+        original = await self.import_photo(visit)
+        await Photo.objects.abulk_create([
+            Photo(
+                sha256=str(number).zfill(64), state=Photo.State.APPROVED, favorite=True,
+                visit=visit, width=original.width, height=original.height, caption=f"Sample {number}",
+                captured_on=date(2026, 1, 32 - number),
+                thumbnail_key=original.thumbnail_key, display_key=original.display_key,
+            )
+            for number in range(1, 32)
+        ])
+
+    async def test_filtered_gallery_after_removing_photo_30(self):
+        await self.create_two_pages_of_favorites()
+        async with self.signed_in_page() as page:
+            preview = page.get_by_role("dialog", name="Photo preview")
+            for query in ["favorite=1", "q=sample"]:
+                await page.goto(self.live_server_url + "/?layout=photos&" + query)
+                await page.get_by_role("button", name="Open photo 30,").click()
+                await expect(preview.get_by_text("Sample 30")).to_be_visible()
+                if query == "favorite=1":
+                    await preview.get_by_role("button", name="Favorite").click()
+                else:
+                    await preview.get_by_role("button", name="Edit caption").click()
+                    await preview.get_by_role("textbox", name="Caption").fill("New title")
+                    await preview.get_by_role("button", name="Save caption").click()
+                await expect(preview.get_by_text("Outside current filters")).to_be_visible()
+                await page.keyboard.press("ArrowRight")
+                await expect(preview.get_by_text("30 of 30")).to_be_visible()
+                await expect(preview.get_by_text("Sample 31")).to_be_visible()
+                await page.keyboard.press("ArrowLeft")
+                await expect(preview.get_by_text("Sample 29")).to_be_visible()
+                await page.keyboard.press("Escape")
+                await expect(page.get_by_role("button", name="Open photo 29,")).to_be_focused()
+
+    async def test_restore_the_only_favorite_on_the_last_page(self):
+        await self.create_two_pages_of_favorites()
+        async with self.signed_in_page() as page:
+            await page.goto(self.live_server_url + "/?layout=photos&favorite=1")
+            await page.get_by_role("button", name="Open photo 30,").click()
+            preview = page.get_by_role("dialog", name="Photo preview")
+            await page.keyboard.press("ArrowRight")
+            await expect(preview.get_by_text("31 of 31")).to_be_visible()
+            favorite = preview.get_by_role("button", name="Favorite")
+            await favorite.click()
+            await expect(preview.get_by_text("Outside current filters")).to_be_visible()
+            await favorite.click()
+            await expect(preview.get_by_text("31 of 31")).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(page.get_by_role("button", name="Open photo 31,")).to_be_focused()
+
+    async def test_missing_map_chunk_preserves_archive_and_editor(self):
+        await self.create_stop()
+        async with self.signed_in_page(fail_map_chunk=True) as page:
+            await expect(page.get_by_text("Map unavailable. Browse places in the list.")).to_be_visible()
+            await page.get_by_role("list", name="Places").get_by_role("button", name="Pier").click()
+            await expect(page.get_by_role("heading", name="Pier")).to_be_visible()
+            await page.get_by_role("link", name="Trips", exact=True).click()
+            await page.get_by_role("button", name="October drive").click()
+            await page.get_by_role("button", name="Add stop").click()
+            await page.get_by_label("Place name").fill("Inland")
+            await page.get_by_role("button", name="Pick on map").click()
+            await expect(page.get_by_text("Map unavailable. Enter coordinates below.")).to_be_visible()
+            await expect(page.get_by_label("Place name")).to_have_value("Inland")
+            await page.get_by_label("Latitude").fill("25")
+            await page.get_by_label("Longitude").fill("15")
+            await page.get_by_role("button", name="Save stop").click()
+            await expect(page.get_by_role("button", name="Edit Inland stop")).to_be_visible()
 
     async def test_trip_import_review_and_gallery(self):
         async with self.signed_in_page() as page:

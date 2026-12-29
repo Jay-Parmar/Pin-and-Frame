@@ -14,7 +14,7 @@ const worldCenter: [number, number] = [0, 24]
 const markerDistance = 46
 const stopOrderId = 'pinframe-stop-order'
 
-interface MapPoint extends Place {
+interface MapPoint extends Omit<Place, 'version'> {
   photo_count?: number
 }
 
@@ -24,7 +24,7 @@ interface MarkerGroup {
   y: number
 }
 
-interface TravelMapProps {
+export interface TravelMapProps {
   points: MapPoint[]
   stops?: readonly { place: Coordinates }[]
   selected?: string | null

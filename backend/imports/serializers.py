@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from catalog.models import Photo, Visit
+from catalog.models import Photo
 from catalog.serializers import PhotoSerializer
 
 from .models import ImportItem, ImportRun
@@ -38,17 +38,20 @@ class ReviewPhotoSerializer(PhotoSerializer):
 class ImportItemSerializer(serializers.ModelSerializer):
     photo = ReviewPhotoSerializer(read_only=True)
     suggested_visit = serializers.UUIDField(read_only=True, allow_null=True)
+    suggested_visit_version = serializers.CharField(read_only=True, allow_null=True)
     suggestion_reason = serializers.CharField(read_only=True, allow_null=True)
 
     class Meta:
         model = ImportItem
         fields = [
             "id", "name", "result", "issue", "captured_on", "captured_at", "published_at",
-            "latitude", "longitude", "photo", "suggested_visit", "suggestion_reason",
+            "latitude", "longitude", "photo", "suggested_visit", "suggested_visit_version", "suggestion_reason",
         ]
 
     def to_representation(self, item):
-        item.suggested_visit, item.suggestion_reason = self.suggest_visit(item)
+        match, item.suggestion_reason = self.suggest_visit(item)
+        item.suggested_visit = match.pk if match else None
+        item.suggested_visit_version = match.assignment_version if match else None
         return super().to_representation(item)
 
     def suggest_visit(self, item):
@@ -71,15 +74,12 @@ class ReviewSerializer(serializers.Serializer):
     )
     state = serializers.ChoiceField(choices=Photo.State.choices)
     run = serializers.PrimaryKeyRelatedField(
-        queryset=ImportRun.objects.all(), pk_field=serializers.UUIDField(), required=False
+        queryset=ImportRun.objects.all(), pk_field=serializers.UUIDField()
     )
-    review_tokens = serializers.DictField(
-        child=serializers.CharField(max_length=32), required=False
-    )
+    review_tokens = serializers.DictField(child=serializers.CharField(max_length=32))
     confirm_other_trip = serializers.BooleanField(required=False, default=False)
-    visit = serializers.PrimaryKeyRelatedField(
-        queryset=Visit.objects.all(), pk_field=serializers.UUIDField(), allow_null=True, required=False
-    )
+    visit = serializers.UUIDField(allow_null=True, required=False)
+    visit_version = serializers.CharField(max_length=32, required=False)
     captured_on = serializers.DateField(allow_null=True, required=False)
 
     def validate(self, values):
@@ -88,7 +88,8 @@ class ReviewSerializer(serializers.Serializer):
         if approved != assigned:
             message = "Choose a visit to approve photos." if approved else "Clear the visit before changing the state."
             raise serializers.ValidationError({"visit": message})
-        tokens = values.get("review_tokens")
-        if tokens is not None and set(tokens) != set(map(str, values["photo_ids"])):
+        if approved and "visit_version" not in values:
+            raise serializers.ValidationError({"visit_version": "Refresh the batch and choose a stop again."})
+        if set(values["review_tokens"]) != set(map(str, values["photo_ids"])):
             raise serializers.ValidationError({"review_tokens": "Include a version for each selected photo."})
         return values

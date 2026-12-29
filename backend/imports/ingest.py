@@ -8,7 +8,6 @@ from django.db import connection, transaction
 from django.utils import timezone
 from PIL import Image
 
-from catalog.media import photo_path
 from catalog.models import Photo
 
 from .media import copy_source, media_keys, open_image, with_file_metadata, write_media
@@ -66,7 +65,7 @@ def source_day(run, item):
     return item.captured_on
 
 
-def ingest_item(run, item, start, end):
+def ingest_item(run, item, start, end, *, repair_media=False):
     if item.skipped:
         return record(run, item, ImportItem.Result.SKIPPED, item.issue)
     if item.open_file is None:
@@ -87,11 +86,14 @@ def ingest_item(run, item, start, end):
                 item = replace(item, issue=item.issue or "No date to check against the window.")
 
             photo = Photo.objects.filter(sha256=checksum).first()
-            thumbnail_key, display_key = (
-                (photo.thumbnail_key, photo.display_key) if photo else media_keys(checksum)
+            thumbnail_key, display_key = media_keys(checksum)
+            if photo and (photo.thumbnail_key, photo.display_key) != (thumbnail_key, display_key):
+                raise SourceError("The photo storage keys do not match the original.")
+            width, height = write_media(
+                image, thumbnail_key, display_key,
+                existing_size=(photo.width, photo.height) if photo else None,
+                repair=repair_media,
             )
-            if photo is None or not all(photo_path(key).is_file() for key in (thumbnail_key, display_key)):
-                width, height = write_media(image, thumbnail_key, display_key)
     except SourceError as error:
         return record(run, item, ImportItem.Result.FAILED, str(error))
     except (
@@ -126,7 +128,7 @@ def ingest_item(run, item, start, end):
         return record(run, item, ImportItem.Result.IMPORTED, item.issue, photo)
 
 
-def import_photos(source, trip, items, start=None, end=None):
+def import_photos(source, trip, items, start=None, end=None, *, repair_media=False):
     with import_lock():
         ImportRun.objects.filter(status=ImportRun.Status.RUNNING).update(
             status=ImportRun.Status.INTERRUPTED, finished_at=timezone.now()
@@ -134,7 +136,9 @@ def import_photos(source, trip, items, start=None, end=None):
         run = ImportRun.objects.create(source=source, trip=trip)
         status = ImportRun.Status.INTERRUPTED
         try:
-            counts = Counter(ingest_item(run, item, start, end) for item in items)
+            counts = Counter(
+                ingest_item(run, item, start, end, repair_media=repair_media) for item in items
+            )
             status = ImportRun.Status.COMPLETED
         finally:
             run.status = status

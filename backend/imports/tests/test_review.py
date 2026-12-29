@@ -42,6 +42,7 @@ class ImportReviewTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         item = response.data["results"][0]
         self.assertEqual(item["suggested_visit"], str(self.visit.pk))
+        self.assertEqual(item["suggested_visit_version"], self.visit.assignment_version)
         self.assertEqual(item["suggestion_reason"], "Instagram publication date")
         self.assertIsNone(item["photo"]["captured_on"])
         self.assertEqual(item["photo"]["state"], "pending")
@@ -52,12 +53,7 @@ class ImportReviewTests(APITestCase):
     def test_assigns_photo_and_can_undo_assignment(self):
         response = self.client.post(
             self.review_url,
-            {
-                "photo_ids": [str(self.photo.pk)],
-                "state": "approved",
-                "visit": str(self.visit.pk),
-                "captured_on": self.day.isoformat(),
-            },
+            self.review_payload() | {"captured_on": self.day.isoformat()},
             format="json",
         )
         self.assertEqual(response.data, {"updated": 1})
@@ -68,7 +64,7 @@ class ImportReviewTests(APITestCase):
         self.assertEqual(pending.data["count"], 0)
 
         response = self.client.post(
-            self.review_url, {"photo_ids": [str(self.photo.pk)], "state": "ignored"}, format="json"
+            self.review_url, self.review_payload("approved", "ignored"), format="json"
         )
         self.assertEqual(response.data, {"updated": 1})
         self.photo.refresh_from_db()
@@ -76,12 +72,13 @@ class ImportReviewTests(APITestCase):
         self.assertIsNone(self.photo.visit)
 
     def test_unknown_photo_rejects_atomic_batch(self):
-        response = self.client.post(
-            self.review_url,
-            {"photo_ids": [str(self.photo.pk), str(uuid4())], "state": "ignored"},
-            format="json",
-        )
+        payload = self.review_payload(state="ignored")
+        missing = str(uuid4())
+        payload["photo_ids"].append(missing)
+        payload["review_tokens"][missing] = "missing"
+        response = self.client.post(self.review_url, payload, format="json")
         self.assertEqual(response.status_code, 400)
+        self.assertIn("photo_ids", response.data)
         self.photo.refresh_from_db()
         self.assertEqual(self.photo.state, Photo.State.PENDING)
 
@@ -94,10 +91,7 @@ class ImportReviewTests(APITestCase):
         )
         for name in ("first-copy.jpg", "second-copy.jpg"):
             ImportItem.objects.create(run=self.run, result=ImportItem.Result.REUSED, name=name, photo=existing)
-        request = {
-            "run": str(self.run.pk), "photo_ids": [str(self.photo.pk), str(existing.pk)],
-            "state": "approved", "visit": str(self.visit.pk),
-        }
+        request = self.review_payload("all")
 
         response = self.client.post(self.review_url, request, format="json")
         self.assertEqual(response.status_code, 409)
@@ -134,10 +128,10 @@ class ImportReviewTests(APITestCase):
 
     def test_scoped_review_rejects_a_photo_outside_the_batch(self):
         other_run = ImportRun.objects.create(trip=self.trip, source=ImportRun.Source.DEVICE)
-        response = self.client.post(self.review_url, {
-            "run": str(other_run.pk), "photo_ids": [str(self.photo.pk)], "state": "ignored",
-        }, format="json")
+        payload = self.review_payload(state="ignored") | {"run": str(other_run.pk)}
+        response = self.client.post(self.review_url, payload, format="json")
         self.assertEqual(response.status_code, 400)
+        self.assertIn("photo_ids", response.data)
         self.photo.refresh_from_db()
         self.assertEqual(self.photo.state, Photo.State.PENDING)
 
@@ -212,16 +206,60 @@ class ImportReviewTests(APITestCase):
         self.run.items.update(captured_on=self.day, latitude=0, longitude=0)
         self.assertIsNone(suggestion())
 
-    def review_payload(self):
-        items = self.client.get(self.items_url, {"status": "pending", "unique": 1}).data
+    def review_payload(self, status="pending", state="approved"):
+        items = self.client.get(self.items_url, {"status": status, "unique": 1}).data
         tokens = {
             item["photo"]["id"]: item["photo"]["review_token"]
             for item in items["results"]
         }
-        return {
+        payload = {
             "run": str(self.run.pk), "review_tokens": tokens, "photo_ids": list(tokens),
-            "state": "approved", "visit": str(self.visit.pk),
+            "state": state,
         }
+        if state == "approved":
+            trip = self.client.get(f"/api/v1/trips/{self.trip.pk}/").json()
+            target = next(stop for stop in trip["visits"] if stop["id"] == str(self.visit.pk))
+            payload.update(visit=target["id"], visit_version=target["assignment_version"])
+        return payload
+
+    def test_missing_review_context_rejects_all_writes(self):
+        for state in Photo.State.values:
+            payload = self.review_payload(state=state)
+            for field in {"run", "review_tokens", "visit_version"} & payload.keys():
+                with self.subTest(state=state, field=field):
+                    incomplete = {key: value for key, value in payload.items() if key != field}
+                    response = self.client.post(self.review_url, incomplete, format="json")
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn(field, response.data)
+        self.photo.refresh_from_db()
+        self.assertEqual(self.photo.state, Photo.State.PENDING)
+
+    def test_approval_rechecks_the_destination_stop_and_shared_place(self):
+        replacement = Place.objects.create(name="Harbour", latitude=0, longitude=1)
+        changes = [
+            (self.visit, {"place": replacement}),
+            (replacement, {"name": "New harbour"}),
+            (replacement, {"latitude": 0.01}),
+            (replacement, {"longitude": 2.0}),
+            (self.visit, {"position": 2}),
+        ]
+        for record, fields in changes:
+            with self.subTest(change=fields):
+                stale = self.review_payload()
+                type(record).objects.filter(pk=record.pk).update(**fields)
+                response = self.client.post(self.review_url, stale, format="json")
+                self.assertEqual(response.status_code, 409)
+                self.photo.refresh_from_db()
+                self.assertEqual(self.photo.state, Photo.State.PENDING)
+        current = self.review_payload()
+        self.assertEqual(self.client.post(self.review_url, current, format="json").data, {"updated": 1})
+
+    def test_deleted_destination_rejects_approval(self):
+        payload = self.review_payload()
+        self.visit.delete()
+        self.assertEqual(self.client.post(self.review_url, payload, format="json").status_code, 409)
+        self.photo.refresh_from_db()
+        self.assertIsNone(self.photo.visit_id)
 
     def test_stale_selection_rejects_entire_batch_until_refreshed(self):
         second = Photo.objects.create(

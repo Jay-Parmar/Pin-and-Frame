@@ -1,15 +1,15 @@
 import { CalendarDays, Camera, ChevronRight, Heart, Images, Map, MapPin, Plus, Search, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDate, tripDates } from './catalog'
 import type { Pin, Trip, TripDetail, Visit } from './catalog'
 import { pageNumber } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { Gallery } from './Gallery'
+import { SafeTravelMap } from './SafeTravelMap'
 import { useApi, useList } from './useData'
 import './archive.css'
 import './library.css'
 
-const TravelMap = lazy(() => import('./TravelMap'))
 const emptyPins: Pin[] = []
 const emptyVisits: Visit[] = []
 
@@ -132,6 +132,8 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
   const trips = useList<TimelineTrip>('trips/?covers=1')
   const { data: pending, reload: refreshPending } = useApi<{ pending_count: number; run: string | null }>('imports/summary/')
   const library = params.get('layout') === 'photos'
+  const yearTrips = useList<TimelineTrip>(year && !library ? `trips/?covers=1&year=${encodeURIComponent(year)}` : null)
+  const timeline = year ? yearTrips : trips
   const search = params.get('q') ?? ''
   const favorites = params.get('favorite') === '1'
   const oldest = params.get('sort') === 'oldest'
@@ -331,14 +333,12 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                 </div>
               )}
               {trips.error && <p className="error" role="alert">{trips.error}</p>}
-              <Gallery key={query.toString() + ':' + page} scope={query.toString()} page={page} onPage={goToPage} />
+              <Gallery key={query.toString()} scope={query.toString()} page={page} onPage={goToPage} />
             </div>
           ) : (
             <div className="archive-layout">
               <section className="map-panel" aria-label="Places on the map">
-                <Suspense fallback={<p className="map-frame map-loading muted" role="status">Opening map…</p>}>
-                  <TravelMap points={pins.data ?? emptyPins} stops={visibleVisits} selected={placeId} onSelect={choosePlace} />
-                </Suspense>
+                <SafeTravelMap points={pins.data ?? emptyPins} stops={visibleVisits} selected={placeId} onSelect={choosePlace} />
                 {pins.loading && <p role="status" className="muted map-footer">Loading places…</p>}
                 {pins.data?.length === 0 && (
                   <div className="actions map-footer">
@@ -351,14 +351,14 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
               <div className="archive-sidebar">
                 {activePlace && (
                   <div ref={galleryAnchor} className="gallery-anchor">
-                    <Gallery key={query.toString() + ':' + page} placeName={activePlace.name} scope={query.toString()} page={page}
+                    <Gallery key={query.toString()} placeName={activePlace.name} scope={query.toString()} page={page}
                       onExpand={() => change({ layout: 'photos', sort: 'oldest' })} onPage={goToPage} onClose={clearPlace}>
                       {visitFilter}
                     </Gallery>
                   </div>
                 )}
-                <Timeline trips={visibleTrips} tripId={tripId} visits={visibleVisits} visitId={visitId}
-                  loading={trips.loading || trip.loading} error={trips.error || trip.error}
+                <Timeline trips={timeline.data ?? []} tripId={tripId} visits={visibleVisits} visitId={visitId}
+                  loading={timeline.loading || trip.loading} error={timeline.error || trips.error || trip.error}
                   onTrip={chooseTrip} onVisit={(visit) => choosePlace(visit.place.id, visit.id)} />
               </div>
             </div>

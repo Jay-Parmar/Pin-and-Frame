@@ -7,6 +7,9 @@ from typing import BinaryIO, Callable
 
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+VIDEO_EXTENSIONS = {
+    ".3gp", ".3g2", ".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".webm", ".wmv",
+}
 
 
 class SourceError(ValueError):
@@ -69,8 +72,17 @@ def contained_file(root, path):
     return None
 
 
+def skipped_video(root, path):
+    if path.suffix.lower() in VIDEO_EXTENSIONS and contained_file(root, path):
+        return SourceImage(path.name, issue="Video is not supported.", skipped=True)
+    return None
+
+
 def device_items(root):
     for path in root.rglob("*"):
+        if video := skipped_video(root, path):
+            yield video
+            continue
         if path.suffix.lower() not in PHOTO_EXTENSIONS:
             continue
         resolved = contained_file(root, path)

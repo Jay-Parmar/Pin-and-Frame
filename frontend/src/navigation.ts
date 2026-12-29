@@ -4,6 +4,10 @@ export type ChangeQuery = (changes: Record<string, string | null>) => void
 
 let unsavedForms = 0
 
+export function confirmDiscard(message: string) {
+  return !unsavedForms || window.confirm(message)
+}
+
 export function useUnsavedChanges(dirty: boolean, onChange?: (dirty: boolean) => void) {
   useEffect(() => {
     if (!dirty) return
@@ -34,8 +38,8 @@ export function useQueryParams() {
       const next = new URLSearchParams(window.location.search)
       // Native links such as #app-content also add a history entry.
       const target = event.state?.pinFrameStep ?? step.current + 1
-      if (unsavedForms && next.toString() !== params.toString() &&
-          !window.confirm('Discard unsaved changes and leave this page?')) {
+      if (next.toString() !== params.toString() &&
+          !confirmDiscard('Discard unsaved changes and leave this page?')) {
         // popstate fires after traversal. Return to the editor without dropping either entry.
         history.go(step.current - target)
         return

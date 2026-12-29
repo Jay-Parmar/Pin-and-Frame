@@ -17,4 +17,6 @@ npm.cmd --prefix frontend run build
 
 The journal test signs in, creates a trip, reorders two stops and imports a generated JPEG. It checks that pending photos stay out of the gallery, approves the photo and opens it at a 360 px viewport. It checks captions, favorites, search after reload, keyboard navigation across pages, focus restoration and direct photo access after sign-out.
 
-The journal test runs without WebGL. The map test uses software rendering and a local style fixture to check that map controls leave pins clickable at desktop and mobile widths. Both tests block external requests.
+Other cases cover cancelled navigation with unsaved edits, changes to a stop or review destination in another tab, year-specific cover photos, and removing or restoring a match across a gallery page boundary.
+
+The journal test runs without WebGL. The map tests check the saved map preference and verify that the archive and stop editor still work if the map fails to load. A software-rendered map with a local style fixture checks that controls leave pins clickable at desktop and mobile widths. The suite blocks external requests.

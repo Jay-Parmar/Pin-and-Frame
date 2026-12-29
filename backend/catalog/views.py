@@ -42,6 +42,16 @@ def scoped_visits(filters):
 class CatalogViewSet(viewsets.ModelViewSet):
     lookup_value_converter = "uuid"
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in {"update", "partial_update"}:
+            return queryset.select_for_update()
+        return queryset
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         try:
             return super().destroy(request, *args, **kwargs)
@@ -68,7 +78,7 @@ class TripViewSet(CatalogViewSet):
 
     def get_queryset(self):
         trips = super().get_queryset()
-        if self.action in {"update", "partial_update", "reorder_stops"}:
+        if self.action == "reorder_stops":
             return trips.select_for_update()
         if self.action == "retrieve":
             return trips.prefetch_related(
@@ -90,10 +100,6 @@ class TripViewSet(CatalogViewSet):
                     start_date__lte=date(year, 12, 31), end_date__gte=date(year, 1, 1)
                 )
         return trips
-
-    @transaction.atomic
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(
         detail=True,
@@ -124,8 +130,8 @@ class TripViewSet(CatalogViewSet):
         following_index = positions.index(earlier.position) + 1
         if (
             positions[following_index : following_index + 1] != [later.position]
-            or values.get("earlier_position", earlier.position) != earlier.position
-            or values.get("later_position", later.position) != later.position
+            or values["earlier_position"] != earlier.position
+            or values["later_position"] != later.position
         ):
             return Response(
                 {"detail": "The stop order changed. Try the move again."},
@@ -180,7 +186,7 @@ class PlaceViewSet(CatalogViewSet):
 
 class VisitViewSet(CatalogViewSet):
     serializer_class = VisitSerializer
-    queryset = Visit.objects.select_related("trip", "place")
+    queryset = Visit.objects.all()
 
     def get_queryset(self):
         visits = super().get_queryset()
@@ -191,17 +197,13 @@ class VisitViewSet(CatalogViewSet):
             visits = scoped_visits(values)
             if "place" in values:
                 visits = visits.filter(place_id=values["place"]).order_by("-visited_on", "position", "pk")
-        if self.action in {"update", "partial_update"}:
-            return visits.select_for_update(of=("self",))
+        if self.action in {"list", "retrieve"}:
+            return visits.select_related("place")
         return visits
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         return super().create(request, *args, **kwargs)
-
-    @transaction.atomic
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 @api_view(["GET"])

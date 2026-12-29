@@ -1,8 +1,16 @@
+import json
+from hashlib import blake2s
 from uuid import uuid4
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
+
+
+def edit_version(*values):
+    """Identify the editable values in a saved record."""
+    data = json.dumps(values, default=str).encode()
+    return blake2s(data, digest_size=16).hexdigest()
 
 
 class Trip(models.Model):
@@ -22,6 +30,10 @@ class Trip(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def version(self):
+        return edit_version(self.pk, self.title, self.start_date, self.end_date)
 
 
 class Place(models.Model):
@@ -46,6 +58,10 @@ class Place(models.Model):
     def __str__(self):
         return self.name
 
+    @property
+    def version(self):
+        return edit_version(self.pk, self.name, float(self.latitude), float(self.longitude))
+
 
 class Visit(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
@@ -67,6 +83,14 @@ class Visit(models.Model):
 
     def __str__(self):
         return f"{self.place} on {self.visited_on}"
+
+    @property
+    def version(self):
+        return edit_version(self.pk, self.trip_id, self.place_id, self.visited_on, self.position)
+
+    @property
+    def assignment_version(self):
+        return edit_version(self.version, self.place.version)
 
 
 class Photo(models.Model):

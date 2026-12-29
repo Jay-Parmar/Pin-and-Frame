@@ -15,7 +15,7 @@ class CaptionField(serializers.CharField):
 
 class PhotoCaptionSerializer(serializers.Serializer):
     caption = CaptionField(allow_blank=True, max_length=2_200)
-    previous_caption = CaptionField(allow_blank=True, trim_whitespace=False, required=False)
+    previous_caption = CaptionField(allow_blank=True, trim_whitespace=False)
 
 
 class PhotoFavoriteSerializer(serializers.Serializer):
@@ -28,9 +28,7 @@ def photo_caption(request, photo_id):
     payload.is_valid(raise_exception=True)
     values = payload.validated_data
     approved = Photo.objects.filter(pk=photo_id, state=Photo.State.APPROVED)
-    target = approved
-    if "previous_caption" in values:
-        target = target.filter(caption=values["previous_caption"])
+    target = approved.filter(caption=values["previous_caption"])
     if not target.update(caption=values["caption"]):
         if approved.exists():
             return Response({"detail": "The caption has changed. Reload before editing."}, status=409)

@@ -2,8 +2,8 @@ import { ArrowRight, CheckCircle2, MapPin, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, messageFor } from './api'
 import { formatDate, photoDate } from './catalog'
-import type { Coordinates, PageResult, Photo, Place, Trip, TripDetail } from './catalog'
-import { pageNumber } from './navigation'
+import type { Coordinates, PageResult, Photo, Place, Trip, TripDetail, Visit } from './catalog'
+import { confirmDiscard, pageNumber } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { Pagination } from './Pagination'
 import { PhotoDialog } from './PhotoDialog'
@@ -43,6 +43,7 @@ interface ImportItem {
   published_at: string | null
   photo: ReviewPhoto | null
   suggested_visit: string | null
+  suggested_visit_version: string | null
   suggestion_reason: string | null
 }
 
@@ -91,17 +92,18 @@ function BatchSummary({ run, status, onFilter }: {
 }
 
 function ReviewItems({
-  results, run, status, trip, onVisitSaved, onUpdate,
+  results, run, status, trip, onPlaceSaved, onVisitSaved, onUpdate,
 }: {
   results: ImportItem[]
   run: ImportRun
   status: ReviewFilter
   trip: TripDetail
+  onPlaceSaved: () => void
   onVisitSaved: () => void
   onUpdate: (state: Photo['state'], count: number) => void
 }) {
   const [selected, setSelected] = useState(new Set<string>())
-  const [visitId, setVisitId] = useState('')
+  const [destination, setDestination] = useState<Pick<Visit, 'id' | 'assignment_version'>>()
   const [dateMode, setDateMode] = useState('keep')
   const [date, setDate] = useState('')
   const [error, setError] = useState('')
@@ -123,11 +125,15 @@ function ReviewItems({
   const assignedElsewhere = selection.some((photo) => otherTripIds.has(photo.id))
   const disabled = busy || !!newStop || !selection.length || (assignedElsewhere && !moveConfirmed)
   const needsDate = dateMode === 'set' && !/^\d{4}-\d{2}-\d{2}$/.test(date)
-  const stop = trip.visits.find((visit) => visit.id === visitId)
+  const stop = trip.visits.find((visit) => visit.id === destination?.id)
+  const changedStop = stop && stop.assignment_version !== destination?.assignment_version
+  const suggestedStop = (item: ImportItem) => trip.visits.find((visit) =>
+    visit.id === item.suggested_visit && visit.assignment_version === item.suggested_visit_version
+  )
   const suggestions = new Map<string, string[]>()
   if (status === 'pending') {
     for (const item of results) {
-      if (!item.photo || !item.suggested_visit) continue
+      if (!item.photo || !item.suggested_visit || !suggestedStop(item)) continue
       const ids = suggestions.get(item.suggested_visit) ?? []
       ids.push(item.photo.id)
       suggestions.set(item.suggested_visit, ids)
@@ -142,11 +148,15 @@ function ReviewItems({
     if (newStop) stopTitle.current?.focus()
   }, [newStop])
 
-  function select(ids: string[], visit = '') {
-    setSelected(new Set(ids))
+  function chooseStop(id: string) {
+    setDestination(trip.visits.find((visit) => visit.id === id))
     setMoveConfirmed(false)
     setError('')
-    setVisitId(visit)
+  }
+
+  function select(ids: string[], visit = '') {
+    setSelected(new Set(ids))
+    chooseStop(visit)
     setDateMode('keep')
     setDate('')
   }
@@ -173,7 +183,7 @@ function ReviewItems({
   }
 
   async function apply(state: Photo['state']) {
-    if (disabled || (state === 'approved' && (!stop || needsDate))) return
+    if (disabled || (state === 'approved' && (!stop || changedStop || needsDate))) return
     setError('')
     setBusy(true)
     try {
@@ -183,7 +193,8 @@ function ReviewItems({
         photo_ids: selection.map((photo) => photo.id),
         review_tokens: Object.fromEntries(selection.map((photo) => [photo.id, photo.review_token])),
         state,
-        visit: state === 'approved' ? visitId : null,
+        visit: state === 'approved' ? destination?.id : null,
+        visit_version: state === 'approved' ? destination?.assignment_version : undefined,
         captured_on: state !== 'approved' || dateMode === 'keep' ? undefined : dateMode === 'clear' ? null : date,
       }
       const response = await api<{ updated: number }>('imports/review/', { method: 'POST', body })
@@ -206,10 +217,11 @@ function ReviewItems({
             trip={trip}
             places={places.data ?? []}
             hint={newStop.hint}
-            onPlaceSaved={() => { places.reload(); onVisitSaved() }}
-            onSave={(id) => {
+            onPlaceSaved={() => { places.reload(); onPlaceSaved() }}
+            onSave={(saved) => {
               setNewStop(null)
-              setVisitId(id)
+              setDestination(saved)
+              setMoveConfirmed(false)
               onVisitSaved()
               assignmentTitle.current?.focus()
             }}
@@ -256,7 +268,7 @@ function ReviewItems({
               const photo = item.photo
               const sourceDate = item.captured_on ?? item.captured_at?.slice(0, 10)
               const photoCaptureDate = photo?.captured_on ?? photo?.captured_at?.slice(0, 10)
-              const suggestion = status === 'pending' && photo && trip.visits.find((visit) => visit.id === item.suggested_visit)
+              const suggestion = status === 'pending' && photo && suggestedStop(item)
               const assigned = photo?.visit && trip.visits.find((visit) => visit.id === photo.visit)
               const hint = item.latitude === null || item.longitude === null ? undefined : { latitude: item.latitude, longitude: item.longitude }
               return (
@@ -329,7 +341,7 @@ function ReviewItems({
               </label>
             )}
             <label>Assign to stop
-              <select value={visitId} disabled={busy} onChange={(event) => setVisitId(event.target.value)}>
+              <select value={changedStop ? '' : stop?.id ?? ''} disabled={busy} onChange={(event) => chooseStop(event.target.value)}>
                 <option value="">Choose a stop</option>
                 {trip.visits.map((visit) => <option value={visit.id} key={visit.id}>{visit.place.name} · Stop {visit.position} · {formatDate(visit.visited_on)}</option>)}
               </select>
@@ -350,14 +362,15 @@ function ReviewItems({
                 {dateMode === 'set' && <label>New date<input type="date" max="9999-12-31" value={date} disabled={busy} onChange={(event) => setDate(event.target.value)} /></label>}
               </div>
             </details>
-            {selection.length > 0 && stop && (
+            {changedStop && <p className="error" role="alert">The selected stop changed. Check its details and choose a stop again.</p>}
+            {selection.length > 0 && stop && !changedStop && (
               <p className="review-decision">
                 Approve for <strong>{stop.place.name}</strong> in {trip.title}.
                 {dateMode === 'clear' && ' Clear all selected dates.'}
                 {dateMode === 'set' && !needsDate && ` Set all selected dates to ${formatDate(date)}.`}
               </p>
             )}
-            <button type="button" className="button primary" disabled={disabled || !stop || needsDate} onClick={() => apply('approved')}>{busy ? 'Saving…' : 'Apply to selection'}</button>
+            <button type="button" className="button primary" disabled={disabled || !stop || changedStop || needsDate} onClick={() => apply('approved')}>{busy ? 'Saving…' : 'Apply to selection'}</button>
             <div className="actions review-secondary-actions">
               {status !== 'ignored' && <button type="button" className="button quiet" disabled={disabled} onClick={() => apply('ignored')}>Ignore</button>}
               {status !== 'pending' && <button type="button" className="button quiet" disabled={disabled} onClick={() => apply('pending')}>Return to pending</button>}
@@ -430,6 +443,7 @@ function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage,
         run={run}
         status={status}
         trip={trip}
+        onPlaceSaved={onVisitSaved}
         onVisitSaved={() => { onVisitSaved(); items.reload() }}
         onUpdate={(state, count) => {
           const emptied = byPhoto && status !== state && !data.next && count === data.results.length
@@ -458,13 +472,14 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
   const stream = useRef<HTMLDivElement>(null)
 
   function goToPage(number: number) {
-    if (!run) return
+    if (!run || !confirmDiscard('Discard this stop draft and change pages?')) return
     setNotice(undefined)
     change({ run: run.id, page: number === 1 ? null : String(number) })
     stream.current?.scrollIntoView({ block: 'start' })
   }
 
   function refreshBatch() {
+    if (!confirmDiscard('Discard this stop draft and refresh the batch?')) return
     setNotice(undefined)
     runs.reload()
     trips.reload()
@@ -506,7 +521,11 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
           <section className="panel workflow-card review-batch form-stack" aria-label="Batch details">
             <div className="review-batch-filter">
               <label>Import batch
-                <select value={run.id} onChange={(event) => { setNotice(undefined); change({ run: event.target.value, page: null, status: null }) }}>
+                <select value={run.id} onChange={(event) => {
+                  if (!confirmDiscard('Discard this stop draft and switch batches?')) return
+                  setNotice(undefined)
+                  change({ run: event.target.value, page: null, status: null })
+                }}>
                   {visibleRuns?.map((item) => (
                     <option key={item.id} value={item.id}>
                       {sources[item.source] || item.source} · {trips.data?.find((entry) => entry.id === item.trip)?.title ?? 'Trip'} · {batchDate.format(new Date(item.created_at))} · {item.review_counts.pending} to review
@@ -520,6 +539,8 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
               </div>
             </div>
             <BatchSummary run={run} status={status} onFilter={(state) => {
+              if (state === status && page === 1) return
+              if (!confirmDiscard('Discard this stop draft and change filters?')) return
               setNotice(undefined)
               change({ run: run.id, status: state, page: null })
             }} />
