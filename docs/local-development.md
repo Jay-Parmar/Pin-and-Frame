@@ -53,7 +53,9 @@ Open `http://127.0.0.1:5173`.
 
 1. Create a trip under **Trips**. You can add stops now or during review.
 2. Open **Import photos for this trip** and select a source. Copy the command into a PowerShell window at the repository root with the same Django and PostgreSQL environment values. Replace the sample path with your actual folder or Instagram ZIP.
-3. Open **Imports** or use the review count on **Archive**. Choose a suggested group or individual photos, check the thumbnails, date and stop, then choose **Apply to selection**. Suggestions only select photos. An update from another tab may require you to refresh the batch and check the choices again.
+3. Open **Imports** or use the review count on **Archive**. Select items in the grid or the preview. Check the trip, date and stop, then choose **Apply to selection**. Suggestions only select items. An update from another tab may require you to refresh the batch and check the choices again.
+
+For a batch covering several trips, choose **Destination trip** before **Assign to stop**. Changing trips clears the stop choice. Each approval changes the archive assignment and keeps the original import history. Moving already approved media between trips requires a separate confirmation.
 
 Keep the source separate from the generated media folder. Set an optional date window before copying the command. **Use trip dates** fills both dates, and either bound can be left blank. The command adds `--from-date YYYY-MM-DD` and `--to-date YYYY-MM-DD` for the bounds you chose. Instagram filters on the publication date in UTC. Leave both dates blank to include posts shared after the trip. Phone and Takeout imports use the available capture date. Photos with unknown dates remain available for review. Exact duplicates reuse the existing photo, and videos appear in the skipped count.
 
@@ -71,7 +73,11 @@ Run `check_media` to verify the previews and the checksum of each stored video. 
 
 ## Browse and edit
 
-In **Archive**, select a place to browse its visits or switch to **Photos**. Press Ctrl+K to search approved photos by trip, place and caption. Search terms and filters appear in the local URL and browser history. Clear filters to search the full archive. Year filters use the visit date.
+In **Archive**, open a photo pin or search the place list. A number on a pin counts nearby places. Select the group to browse its members or zoom in. Search the timeline to follow one trip. **Stop order** connects consecutive visits with straight lines. **Fit places** returns to the current selection of places.
+
+The overview uses local country boundaries from Natural Earth via world-atlas. **Street detail** loads a more detailed basemap from OpenFreeMap by default. The stop editor also loads external tiles when picking a location. Those requests reveal the area in view. The overview works without a tile service or WebGL.
+
+Switch to **Photos & videos** or press Ctrl+K to search by trip, place and caption. Filter by media type or favorites. Search terms and filters appear in the local URL and browser history. Clear filters to search the full archive. Year filters use the visit date.
 
 Open a photo to mark it as a favorite, edit its caption or return to its stop. Use the arrow keys or swipe between photos, including across pages. Press Escape to close the preview. Changes stay in the catalog and survive exact reimports. The source files are unchanged.
 
@@ -86,7 +92,7 @@ For direct API clients, use the values returned when you opened the editor. A st
 | Edit a trip, place or visit | Its `version` |
 | Swap stops | `earlier_position` and `later_position` |
 | Edit a caption | `previous_caption`, including an empty string for a blank caption |
-| Review photos | `run` and `review_tokens` keyed by selected photo ID. For approval, also send the visit's `assignment_version` as `visit_version`. |
+| Review photos | `run` and `review_tokens` keyed by selected photo ID. For approval, also send the visit's `assignment_version` as `visit_version`. For a stop outside the batch trip, send its trip ID as `destination_trip`. Moving existing approvals between trips requires `confirm_other_trip`. |
 
 Use the [read-only status command](journal-status.md) to check import progress without opening a browser.
 
