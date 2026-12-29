@@ -35,6 +35,11 @@ class ReviewPhotoSerializer(PhotoSerializer):
         return review_token(photo)
 
 
+class ImportItemFilters(serializers.Serializer):
+    media_type = serializers.ChoiceField(choices=["photo", "video"], required=False)
+    gps = serializers.ChoiceField(choices=["1"], required=False)
+
+
 class ImportItemSerializer(serializers.ModelSerializer):
     photo = ReviewPhotoSerializer(read_only=True)
     suggested_visit = serializers.UUIDField(read_only=True, allow_null=True)

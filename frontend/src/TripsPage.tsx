@@ -84,6 +84,7 @@ function invalidImportDate(value: string) {
 
 function ImportInstructions({ trip }: { trip: Trip }) {
   const [source, setSource] = useState<ImportSource>('instagram')
+  const [includeVideos, setIncludeVideos] = useState(false)
   const [repair, setRepair] = useState(false)
   const [status, setStatus] = useState('')
   const [dates, setDates] = useState({ from: '', to: '' })
@@ -99,6 +100,7 @@ function ImportInstructions({ trip }: { trip: Trip }) {
     from && `--from-date ${from}`,
     to && `--to-date ${to}`,
     repair && '--repair-media',
+    source === 'instagram' && includeVideos && '--include-videos',
     `'${importPaths[source]}'`,
   ].filter(Boolean).join(' ')
 
@@ -123,19 +125,37 @@ function ImportInstructions({ trip }: { trip: Trip }) {
       <summary>Import photos for this trip</summary>
       <form className="form-stack" onSubmit={copyCommand}>
         <label>Photo source
-          <select value={source} onChange={(event) => { setSource(event.target.value as ImportSource); setStatus('') }}>
+          <select value={source} onChange={(event) => {
+            setSource(event.target.value as ImportSource)
+            setIncludeVideos(false)
+            setStatus('')
+          }}>
             <option value="instagram">Instagram export</option>
             <option value="device">Phone photos</option>
             <option value="takeout">Google Takeout</option>
           </select>
         </label>
+        {source === 'instagram' && (
+          <div className="instagram-options">
+            <label className="check">
+              <input type="checkbox" checked={includeVideos} aria-describedby="instagram-video-help" onChange={(event) => {
+                setIncludeVideos(event.target.checked)
+                setStatus('')
+              }} />
+              Include videos
+            </label>
+            <p className="muted" id="instagram-video-help">
+              Photos from posts and stories are included by default. Importing MP4 videos from posts, stories and reels requires FFmpeg and disk space for local copies.
+            </p>
+          </div>
+        )}
         <fieldset className="form-stack workflow-import-dates" aria-describedby="import-date-help">
           <legend>Date window (optional)</legend>
           <p id="import-date-help" className="muted">
             {source === 'instagram'
-              ? 'Instagram uses the publication date in UTC. Leave both dates blank to include all posts, including ones shared after the trip.'
+              ? 'Instagram uses the publication date in UTC. Leave both dates blank to include posts, stories and reels shared after the trip.'
               : 'This source uses the available capture date. Leave both dates blank to include all dates.'}
-            {' '}Photos missing that date stay in review.
+            {' '}Items missing that date stay in review.
           </p>
           <div className="form-row">
             <label>From date

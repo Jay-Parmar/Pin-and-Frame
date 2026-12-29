@@ -121,7 +121,7 @@ body:has(.photo-dialog[open]) { overflow: hidden; }
   .library .photo-grid strong { font-size: .92rem; margin-top: .35rem; }
   .dialog-content .viewer-toolbar { font-size: .8rem; gap: .25rem; }
   .dialog-content .viewer-toolbar .icon-button { width: 2.25rem; }
-  .dialog-content img { max-height: 52dvh; }
+  .dialog-content img, .dialog-content video:not(:fullscreen) { max-height: 52dvh; }
   .photo-details .button { font-size: .82rem; }
   .library-scope .gallery-filter { display: grid; }
 }

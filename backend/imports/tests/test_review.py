@@ -50,6 +50,46 @@ class ImportReviewTests(APITestCase):
         response = self.client.get(reverse("import-list"))
         self.assertEqual(response.data["results"][0]["counts"]["imported"], 1)
 
+    def test_media_and_gps_filters_precede_pagination_and_deduplication(self):
+        video = Photo.objects.create(
+            sha256="b" * 64, width=800, height=400, video_key="video.mp4",
+            thumbnail_key="video-thumb.webp", display_key="video-display.webp",
+        )
+        ImportItem.objects.bulk_create([
+            ImportItem(run=self.run, result="reused", photo=self.photo, name=f"copy-{i}.jpg")
+            for i in range(31)
+        ])
+        ImportItem.objects.create(run=self.run, result="imported", photo=video, name="first.mp4")
+        self.run.items.create(
+            result="reused", photo=video, name="located.mp4", latitude=0, longitude=1,
+        )
+        self.run.items.create(result="failed", name="broken.mp4", latitude=1, longitude=1)
+        self.run.items.create(result="skipped", name="later.jpg", latitude=1, longitude=1)
+
+        def items(**params):
+            return self.client.get(self.items_url, params).json()
+
+        self.assertEqual(items(media_type="photo")["count"], 32)
+        self.assertEqual(items(media_type="video")["count"], 2)
+        self.assertEqual(items(gps=1)["count"], 1)
+        self.assertEqual(items(gps=1, media_type="photo")["count"], 0)
+        self.assertEqual(items(status="approved", media_type="video")["count"], 0)
+        matched = items(status="pending", unique=1, media_type="video", gps=1)
+        self.assertEqual(matched["count"], 1)
+        self.assertEqual(matched["results"][0]["name"], "located.mp4")
+        self.assertIsNone(matched["next"])
+        summary = self.client.get(reverse("import-list")).json()["results"][0]
+        self.assertEqual(summary["review_counts"]["pending"], 2)
+        self.assertEqual(summary["counts"]["failed"], 1)
+        self.assertEqual(summary["counts"]["skipped"], 1)
+
+    def test_invalid_media_and_gps_filters_are_rejected(self):
+        for key, value in (("media_type", "audio"), ("media_type", ""), ("gps", "0"), ("gps", "")):
+            with self.subTest(key=key, value=value):
+                response = self.client.get(self.items_url, {key: value})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(key, response.data)
+
     def test_assigns_photo_and_can_undo_assignment(self):
         response = self.client.post(
             self.review_url,

@@ -48,6 +48,7 @@ export interface Photo {
   captured_at: string | null
   thumbnail_url: string
   display_url: string
+  video_url: string | null
   width: number
   height: number
   visit: string | null

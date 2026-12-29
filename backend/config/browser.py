@@ -1,5 +1,9 @@
 """Optional end-to-end checks against a local production build."""
 
+import json
+import os
+import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from datetime import date
 from io import StringIO
@@ -188,6 +192,90 @@ class JournalBrowserTest(LiveServerTestCase):
             await expect(page.get_by_role("alert")).to_contain_text("stop changed")
             await photo.arefresh_from_db()
             self.assertEqual(photo.state, Photo.State.PENDING)
+
+    async def test_instagram_story_video_review_and_playback(self):
+        ffmpeg = shutil.which(os.environ.get("PINFRAME_FFMPEG") or "ffmpeg")
+        if not ffmpeg:
+            self.skipTest("FFmpeg is needed to generate the story video.")
+        visit = await self.create_stop()
+        await sync_to_async(subprocess.run)(
+            [
+                ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi",
+                "-i", "color=c=teal:s=180x320:r=12:d=12", "-an", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.source / "pier.mp4"),
+            ],
+            check=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # The second item makes ArrowRight a gallery shortcut outside the video controls.
+        stories = [
+            {
+                "uri": "pier.mp4", "title": "Pier at dawn",
+                "media_metadata": {"video_metadata": {"exif_data": [{"latitude": 10, "longitude": 5}]}},
+            },
+            {"uri": "coast.jpg"},
+        ]
+        (self.source / "stories.json").write_text(json.dumps({"ig_stories": stories}), encoding="utf-8")
+        await sync_to_async(call_command)(
+            "import_photos", str(self.source), source="instagram", trip=visit.trip_id,
+            include_videos=True, stdout=StringIO(),
+        )
+
+        async with self.signed_in_page() as page:
+            await page.get_by_role("link", name="Trips", exact=True).click()
+            await page.get_by_role("button", name="October drive").click()
+            await page.get_by_text("Import photos for this trip").click()
+            include = page.get_by_role("checkbox", name="Include videos")
+            await expect(include).not_to_be_checked()
+            await include.check()
+            await expect(page.locator("code.command")).to_contain_text("--include-videos")
+            await page.get_by_label("Photo source").select_option("device")
+            await expect(include).not_to_be_visible()
+            await expect(page.locator("code.command")).not_to_contain_text("--include-videos")
+
+            await page.get_by_role("link", name="Imports", exact=True).click()
+            media = page.get_by_role("combobox", name="Media type")
+            gps = page.get_by_role("checkbox", name="With GPS")
+            await media.select_option("photo")
+            await expect(page.get_by_label("Select coast.jpg")).to_be_visible()
+            await gps.check()
+            await expect(page.get_by_text("No items match these filters.")).to_be_visible()
+            await media.select_option("video")
+            await expect(page.get_by_label("Select pier.mp4")).to_be_visible()
+            await expect(page.get_by_label("Select coast.jpg")).to_have_count(0)
+            await gps.uncheck()
+            await media.select_option("")
+            await expect(page.get_by_label("Select coast.jpg")).to_be_visible()
+            await page.get_by_role("button", name="Preview video pier.mp4").click()
+            preview = page.get_by_role("dialog", name="Video preview")
+            player = preview.locator("video")
+            await expect(player).to_have_js_property("controls", True)
+            await expect(player).to_have_js_property("paused", True)
+            self.assertTrue(await player.get_attribute("poster"))
+            await player.evaluate("video => video.play()")
+            await page.wait_for_function("() => document.querySelector('video')?.currentTime > 0")
+            await player.evaluate("video => { video.pause(); video.currentTime = 2 }")
+            await page.wait_for_function("""() => {
+                const video = document.querySelector('video')
+                return video?.currentTime >= 2 && !video.seeking
+            }""")
+            await player.press("ArrowRight")
+            await expect(player).to_be_visible()
+            await preview.get_by_role("button", name="Close").click()
+
+            await page.get_by_label("Select pier.mp4").check()
+            await page.get_by_label("Assign to stop").select_option(index=1)
+            await page.get_by_role("button", name="Apply to selection").click()
+            await expect(page.get_by_text("1 item approved.", exact=True)).to_be_visible()
+            await page.get_by_role("link", name="Archive", exact=True).click()
+            await page.get_by_role("button", name="Photos", exact=True).click()
+            await page.get_by_role("button", name="Open video 1,").click()
+            await expect(player).to_have_js_property("paused", True)
+            await player.evaluate("video => video.play()")
+            await page.wait_for_function("() => document.querySelector('video')?.currentTime > 0")
+            playing = await player.element_handle()
+            await preview.get_by_role("button", name="Close").click()
+            await expect(preview).not_to_be_visible()
+            self.assertTrue(await playing.evaluate("video => video.paused"))
 
     async def create_two_pages_of_favorites(self):
         visit = await self.create_stop()
