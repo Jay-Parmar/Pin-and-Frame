@@ -109,6 +109,7 @@ class Photo(models.Model):
     height = models.PositiveIntegerField()
     thumbnail_key = models.CharField(max_length=255)
     display_key = models.CharField(max_length=255)
+    video_key = models.CharField(max_length=255, blank=True, default="")
     visit = models.ForeignKey(
         Visit, on_delete=models.PROTECT, related_name="photos", null=True, blank=True
     )

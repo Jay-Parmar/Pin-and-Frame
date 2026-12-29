@@ -1,3 +1,5 @@
+import re
+from hashlib import file_digest
 from math import ceil, floor
 from pathlib import Path
 from stat import S_ISREG
@@ -20,6 +22,35 @@ def photo_path(key):
     if path.is_symlink() or not resolved.parent.is_relative_to(root):
         raise SuspiciousFileOperation("Photo storage is outside the media folder.")
     return resolved
+
+
+def video_key(checksum):
+    if not re.fullmatch("[a-f0-9]{64}", checksum):
+        raise SuspiciousFileOperation("Invalid video checksum.")
+    return f"photos/{checksum[:2]}/{checksum}/video.mp4"
+
+
+def video_path(key, checksum):
+    if key != video_key(checksum):
+        raise SuspiciousFileOperation("Unexpected video storage key.")
+    path = photo_path(key)
+    if not S_ISREG(path.stat().st_mode):
+        raise SuspiciousFileOperation("Invalid video file.")
+    return path
+
+
+def video_issue(key, checksum):
+    try:
+        with video_path(key, checksum).open("rb") as video:
+            if file_digest(video, "sha256").hexdigest() != checksum:
+                return "Video checksum mismatch."
+    except FileNotFoundError:
+        return "Missing file."
+    except (SuspiciousFileOperation, RuntimeError, ValueError):
+        return "Invalid storage path."
+    except OSError:
+        return "Unreadable video."
+    return None
 
 
 def copy_size(original, max_edge):

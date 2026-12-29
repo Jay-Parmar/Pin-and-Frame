@@ -157,6 +157,7 @@ class ReorderStopsSerializer(serializers.Serializer):
 class PhotoSerializer(serializers.ModelSerializer):
     thumbnail_url = serializers.SerializerMethodField()
     display_url = serializers.SerializerMethodField()
+    video_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Photo
@@ -169,6 +170,7 @@ class PhotoSerializer(serializers.ModelSerializer):
             "height",
             "thumbnail_url",
             "display_url",
+            "video_url",
             "visit",
         ]
         read_only_fields = fields
@@ -178,6 +180,11 @@ class PhotoSerializer(serializers.ModelSerializer):
 
     def get_display_url(self, photo):
         return reverse("photo-media", args=[photo.id, "display"])
+
+    def get_video_url(self, photo):
+        if photo.video_key:
+            return reverse("photo-media", args=[photo.id, "video"])
+        return None
 
 
 class MapFilters(serializers.Serializer):

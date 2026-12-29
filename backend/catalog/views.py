@@ -7,11 +7,12 @@ from django.db.models.deletion import ProtectedError
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
-from rest_framework.decorators import action, api_view
+from rest_framework.decorators import action, api_view, content_negotiation_class
 from rest_framework.exceptions import NotFound
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.response import Response
 
-from catalog.media import photo_path
+from catalog.media import photo_path, video_path
 from catalog.models import Photo, Place, Trip, Visit
 from catalog.serializers import (
     GalleryFilters,
@@ -26,6 +27,7 @@ from catalog.serializers import (
     VisitFilters,
     VisitSerializer,
 )
+from catalog.video import video_response
 
 
 def scoped_visits(filters):
@@ -206,14 +208,25 @@ class VisitViewSet(CatalogViewSet):
         return super().create(request, *args, **kwargs)
 
 
-@api_view(["GET"])
+class MediaNegotiation(DefaultContentNegotiation):
+    def select_renderer(self, request, renderers, format_suffix=None):
+        # Media responses supply their own type. Only errors need a JSON renderer.
+        return renderers[0], renderers[0].media_type
+
+
+@api_view(["GET", "HEAD"])
+@content_negotiation_class(MediaNegotiation)
 def photo_media(request, photo_id, variant):
     keys = {"thumbnail": "thumbnail_key", "display": "display_key"}
-    if variant not in keys:
+    if variant != "video" and variant not in keys:
         raise NotFound()
 
     photo = get_object_or_404(Photo, pk=photo_id)
     try:
+        if variant == "video":
+            if not photo.video_key:
+                raise NotFound()
+            return video_response(request, video_path(photo.video_key, photo.sha256))
         file = photo_path(getattr(photo, keys[variant])).open("rb")
     except (OSError, RuntimeError, SuspiciousFileOperation, ValueError):
         raise NotFound("This photo copy is missing.") from None
