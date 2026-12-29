@@ -1,0 +1,92 @@
+.photo-dialog .inspect-stage {
+  --tool-height: 3rem;
+  grid-template-rows: minmax(0, 1fr) var(--tool-height);
+  place-items: stretch;
+  height: clamp(14rem, calc(66dvh + var(--tool-height)), calc(94dvh - 12rem));
+}
+.photo-dialog .inspect-viewport {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: clip;
+  isolation: isolate;
+}
+.photo-dialog .inspect-viewport[data-native="false"] {
+  touch-action: pan-y;
+  user-select: none;
+  cursor: zoom-in;
+}
+.photo-dialog .inspect-viewport img { touch-action: inherit; }
+.photo-dialog .inspect-viewport[data-native="false"] > video { pointer-events: none; }
+.photo-dialog .inspect-viewport[data-zoomed="true"] { cursor: grab; touch-action: none; }
+.photo-dialog .inspect-viewport[data-zoomed="true"]:active { cursor: grabbing; }
+.photo-dialog .inspect-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  padding: 0 1.2rem;
+  color: #fafbf7;
+  background: var(--stage);
+  font-size: .82rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.photo-dialog .inspect-tip {
+  margin-right: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: #c6d5cf;
+}
+.photo-dialog :is(.frame-steps, .zoom-steps) {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+}
+.photo-dialog .inspect-tools output { min-width: 3rem; text-align: center; }
+.photo-dialog .frame-steps output { min-width: 4rem; }
+.photo-dialog .inspect-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  padding: 0;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+}
+.photo-dialog .inspect-tools .inspect-toggle {
+  padding-inline: .85rem;
+  border-radius: 2rem;
+  background: #ffffff12;
+  min-height: 2.25rem;
+}
+.photo-dialog .inspect-tools button[aria-disabled="true"] { opacity: .44; cursor: default; }
+.photo-dialog .inspect-tools button:hover:not([aria-disabled="true"]) { background: #ffffff26; }
+.photo-dialog .inspect-tools button:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.photo-dialog[data-editing="true"] .inspect-stage { height: clamp(12rem, 44dvh, 32rem); }
+.photo-dialog[data-expanded="true"] .inspect-stage { height: calc(100dvh - var(--bar)); }
+
+@media (max-width: 790px) {
+  .photo-dialog .inspect-tip { display: none; }
+}
+@media (max-width: 700px) {
+  .photo-dialog .inspect-stage { height: clamp(13rem, calc(52dvh + var(--tool-height)), 36rem); }
+  .photo-dialog .inspect-tools { padding: 0 .5rem; gap: .25rem; }
+  .photo-dialog[data-editing="true"] .inspect-stage { height: clamp(10rem, 36dvh, 25rem); }
+}
+@media (max-width: 470px) {
+  .photo-dialog .frame-steps ~ .inspect-toggle span { display: none; }
+  .photo-dialog .frame-steps ~ .inspect-toggle { padding: 0; }
+  .photo-dialog .frame-steps { margin-right: auto; }
+}
+@media (max-width: 350px) {
+  .photo-dialog .inspect-tools { padding: 0 .25rem; gap: .1rem; font-size: .75rem; }
+  .photo-dialog .inspect-tools button { min-width: 2.2rem; }
+  .photo-dialog .inspect-tools output { min-width: 2.6rem; }
+  .photo-dialog .frame-steps output { min-width: 3.5rem; }
+}
