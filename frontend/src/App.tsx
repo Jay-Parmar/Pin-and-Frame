@@ -1,6 +1,6 @@
-import { ArrowRight, Camera, Eye, EyeOff, LogOut, MapPin, NotebookTabs, Upload } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, LogOut, Map, NotebookTabs, Upload } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, MouseEvent } from 'react'
 import { api, messageFor, OWNER_SESSION_REQUIRED_EVENT } from './api'
 import type { Session } from './api'
 import { ArchivePage } from './ArchivePage'
@@ -11,7 +11,11 @@ import { TripsPage } from './TripsPage'
 function Brand() {
   return (
     <span className="brand">
-      <span className="brand-icon" aria-hidden="true"><MapPin size={21} strokeWidth={1.8} /></span>
+      <svg className="brand-icon" aria-hidden="true" viewBox="0 0 40 40" fill="none">
+        <path d="M5 14V6h8m14 0h8v8M5 26v8h8m14 0h8v-8" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M20 31c-3-3.4-9-9.9-9-15a9 9 0 0 1 18 0c0 5.1-6 11.6-9 15Z" fill="currentColor"/>
+        <circle cx="20" cy="16" r="3.6" fill="#ec805b" />
+      </svg>
       <span>Pin &amp; Frame</span>
     </span>
   )
@@ -79,9 +83,31 @@ export function App() {
   const [signOutError, setSignOutError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const sessionRequest = useRef<AbortController | null>(null)
-  const { params, change } = useQueryParams()
+  const { params, change, navigate } = useQueryParams()
   const requestedView = params.get('view')
   const view = requestedView === 'trips' || requestedView === 'imports' ? requestedView : 'archive'
+
+  // Keep the signed-in shell when moving between pages. Leave modified clicks,
+  // downloads and fragment links to the browser.
+  function openPage(event: MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (!(event.target instanceof Element)) return
+    const link = event.target.closest('a')
+    if (!(link instanceof HTMLAnchorElement) || link.target || link.hasAttribute('download')) return
+    const url = new URL(link.href)
+    const next = url.searchParams.get('view')
+    if (url.origin !== location.origin || url.pathname !== location.pathname || url.hash || !next || next === view) return
+    event.preventDefault()
+    if (!confirmDiscard('Discard unsaved changes and leave this page?')) return
+    navigate(url.searchParams)
+    window.scrollTo(0, 0)
+    document.getElementById('app-content')?.focus({ preventScroll: true })
+  }
+
+  useEffect(() => {
+    const title = view === 'archive' ? 'Archive' : view === 'trips' ? 'Trips' : 'Imports'
+    document.title = session?.authenticated ? title + ' · Pin & Frame' : 'Pin & Frame'
+  }, [view, session?.authenticated])
 
   const replaceSession = useCallback((next: Session) => {
     sessionRequest.current?.abort()
@@ -170,13 +196,13 @@ export function App() {
   if (!session.authenticated) return <SignIn onSignIn={replaceSession} notice={sessionNotice} />
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" onClick={openPage}>
       <a className="skip-link" href="#app-content">Skip to content</a>
       <header className="site-header">
         <div className="site-header-inner">
           <a className="brand-link" href="?view=archive"><Brand /></a>
           <nav className="site-nav" aria-label="Main navigation">
-            <a href="?view=archive" aria-current={view === 'archive' ? 'page' : undefined}><Camera size={17} aria-hidden="true" />Archive</a>
+            <a href="?view=archive" aria-current={view === 'archive' ? 'page' : undefined}><Map size={17} aria-hidden="true" />Archive</a>
             <a href="?view=trips" aria-current={view === 'trips' ? 'page' : undefined}><NotebookTabs size={17} aria-hidden="true" />Trips</a>
             <a href="?view=imports" aria-current={view === 'imports' ? 'page' : undefined}><Upload size={17} aria-hidden="true" />Imports</a>
           </nav>

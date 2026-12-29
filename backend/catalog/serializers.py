@@ -48,16 +48,19 @@ class TripSerializer(VersionedSerializer):
         return attrs
 
 
+class CoverURL(serializers.Field):
+    def to_representation(self, photo_id):
+        return reverse("photo-media", args=[photo_id, "thumbnail"])
+
+
 class TimelineSerializer(TripSerializer):
-    cover = serializers.SerializerMethodField()
+    cover = CoverURL(source="cover_id", read_only=True)
+    photo_count = serializers.IntegerField(read_only=True)
+    video_count = serializers.IntegerField(read_only=True)
+    stop_count = serializers.IntegerField(read_only=True)
 
     class Meta(TripSerializer.Meta):
-        fields = [*TripSerializer.Meta.fields, "cover"]
-
-    def get_cover(self, trip):
-        if trip.cover_id:
-            return reverse("photo-media", args=[trip.cover_id, "thumbnail"])
-        return None
+        fields = [*TripSerializer.Meta.fields, "cover", "photo_count", "video_count", "stop_count"]
 
 
 class PlaceSerializer(VersionedSerializer):
@@ -206,3 +209,4 @@ class MapPlaceSerializer(serializers.Serializer):
     latitude = serializers.FloatField(source="place__latitude")
     longitude = serializers.FloatField(source="place__longitude")
     photo_count = serializers.IntegerField()
+    cover = CoverURL(source="cover_id", read_only=True)

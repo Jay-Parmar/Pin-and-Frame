@@ -41,6 +41,17 @@ def scoped_visits(filters):
     return visits
 
 
+def cover_photo(*, trip=None, place=None, year=None):
+    photos = Photo.objects.filter(state=Photo.State.APPROVED)
+    if trip is not None:
+        photos = photos.filter(visit__trip_id=trip)
+    if place is not None:
+        photos = photos.filter(visit__place_id=place)
+    if year is not None:
+        photos = photos.filter(visit__visited_on__year=year)
+    return photos.values("pk")[:1]
+
+
 class CatalogViewSet(viewsets.ModelViewSet):
     lookup_value_converter = "uuid"
 
@@ -91,12 +102,15 @@ class TripViewSet(CatalogViewSet):
             filters.is_valid(raise_exception=True)
             year = filters.validated_data.get("year")
             if self.show_covers():
-                covers = Photo.objects.filter(
-                    visit__trip_id=OuterRef("pk"), state=Photo.State.APPROVED
-                )
-                if year:
-                    covers = covers.filter(visit__visited_on__year=year)
-                trips = trips.annotate(cover_id=covers.values("pk")[:1])
+                stops = Q(visits__visited_on__year=year) if year else Q()
+                approved = stops & Q(visits__photos__state=Photo.State.APPROVED)
+                # Grouping can suppress the model's default pagination order.
+                trips = trips.annotate(
+                    cover_id=cover_photo(trip=OuterRef("pk"), year=year),
+                    stop_count=Count("visits", distinct=True, filter=stops),
+                    photo_count=Count("visits__photos", filter=approved),
+                    video_count=Count("visits__photos", filter=approved & ~Q(visits__photos__video_key="")),
+                ).order_by(*Trip._meta.ordering)
             if year:
                 trips = trips.filter(
                     start_date__lte=date(year, 12, 31), end_date__gte=date(year, 1, 1)
@@ -173,6 +187,10 @@ class PlaceViewSet(CatalogViewSet):
                 )
             )
         )
+        if request.query_params.get("covers") == "1":
+            places = places.annotate(
+                cover_id=cover_photo(place=OuterRef("place_id"), **filters.validated_data)
+            )
         return Response(MapPlaceSerializer(places, many=True).data)
 
     @action(detail=True)

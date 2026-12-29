@@ -99,6 +99,51 @@ class JournalBrowserTest(LiveServerTestCase):
                 await panel.get_by_role("button", name=name).click()
                 await expect(page.get_by_role("heading", name=name)).to_be_visible()
 
+    async def test_local_atlas_clusters_and_street_detail_on_demand(self):
+        pier = await self.create_stop()
+        day = pier.visited_on
+        for number, longitude in enumerate([5.001, 60], 2):
+            place = await Place.objects.acreate(name=f"Point {number}", latitude=11, longitude=longitude)
+            await Visit.objects.acreate(trip_id=pier.trip_id, place=place, position=number, visited_on=day)
+        async with self.signed_in_page(render_map=True) as page:
+            await page.set_viewport_size({"width": 375, "height": 780})
+            requests = []
+            page.on("request", lambda req: requests.append(req.url))
+            await page.reload()
+            panel = page.get_by_role("region", name="Travel map")
+            await panel.get_by_role("button", name="2 nearby places").click()
+            await panel.get_by_role("button", name="Zoom to group").click()
+            await panel.get_by_role("button", name="Point 2").click()
+            await expect(page.get_by_role("heading", name="Point 2")).to_be_visible()
+            self.assertFalse(any("StreetMap-" in url or "openfreemap.org" in url for url in requests))
+            await page.get_by_role("button", name="Street detail").click()
+            await expect(panel.get_by_role("button", name="Fit places")).to_be_visible()
+            self.assertTrue(any("openfreemap.org" in url for url in requests))
+            await page.get_by_role("button", name="Offline map").click()
+            await expect(panel.get_by_role("button", name="Point 2")).to_be_visible()
+            self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    async def test_review_to_a_different_trip_keeps_the_batch_and_resets_the_stop(self):
+        original = await self.create_stop()
+        photo = await self.import_photo(original)
+        day = original.visited_on
+        trip = await Trip.objects.acreate(title="Second trip", start_date=day, end_date=day)
+        visit = await Visit.objects.acreate(trip=trip, place_id=original.place_id, position=1, visited_on=day)
+        async with self.signed_in_page() as page:
+            await page.get_by_role("link", name="1 to review").click()
+            await page.get_by_label("Select coast.jpg").check()
+            stop = page.get_by_label("Assign to stop")
+            await stop.select_option(str(original.pk))
+            await page.get_by_label("Destination trip").select_option(str(trip.pk))
+            await expect(stop).to_have_value("")
+            await stop.select_option(str(visit.pk))
+            await page.get_by_role("button", name="Apply to selection").click()
+            await expect(page.get_by_text("No photos are waiting for review.")).to_be_visible()
+            await photo.arefresh_from_db()
+            self.assertEqual(photo.visit_id, visit.pk)
+            self.assertEqual(photo.state, Photo.State.APPROVED)
+            self.assertTrue(await photo.import_items.filter(run__trip_id=original.trip_id).aexists())
+
     async def test_map_preference_and_year_scoped_cover(self):
         visit = await self.create_stop()
         await Trip.objects.filter(pk=visit.trip_id).aupdate(end_date=date(2027, 1, 2))
@@ -268,6 +313,9 @@ class JournalBrowserTest(LiveServerTestCase):
             await expect(page.get_by_text("1 item approved.", exact=True)).to_be_visible()
             await page.get_by_role("link", name="Archive", exact=True).click()
             await page.get_by_role("button", name="Photos", exact=True).click()
+            await page.get_by_label("Media type").select_option("photo")
+            await expect(page.get_by_text("0 photos", exact=True)).to_be_visible()
+            await page.get_by_label("Media type").select_option("video")
             await page.get_by_role("button", name="Open video 1,").click()
             await expect(player).to_have_js_property("paused", True)
             await player.evaluate("video => video.play()")

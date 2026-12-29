@@ -1,12 +1,11 @@
-import { ArrowUpRight, Heart, MapPin, Pencil, X } from 'lucide-react'
+import { ArrowUpRight, Heart, Images, MapPin, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, messageFor } from './api'
-import { photoDate } from './catalog'
 import type { PageResult, Photo } from './catalog'
 import { MediaThumbnail } from './MediaThumbnail'
 import { Pagination } from './Pagination'
 import { pageNumber, useUnsavedChanges } from './navigation'
-import { PhotoDialog } from './PhotoDialog'
+import { mediaDate, PhotoDialog } from './PhotoDialog'
 import { useApi } from './useData'
 
 const captionLimit = 2_200
@@ -17,6 +16,7 @@ interface LibraryPhoto extends Omit<Photo, 'state'> {
   trip_title: string
   place: string
   place_name: string
+  visited_on: string
 }
 
 interface LibraryPage extends PageResult<LibraryPhoto> {
@@ -101,6 +101,7 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
   async function move(step: 1 | -1) {
     if (request.current) return
     const nextIndex = current.index + (step === 1 && current.outside ? 0 : step)
+    setSavedCaption(null)
     setError('')
     if (current.data.results[nextIndex]) {
       setCurrent({ data: current.data, page: current.page, index: nextIndex })
@@ -183,27 +184,26 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
         onClose(refreshFailed ? 1 : current.page, current.index, changed)
       }}
       editing={draft !== null}
+      error={error}
     >
       <div className="photo-details">
         <div className="photo-location">
           <strong>{photo.place_name}</strong>
           <span className="muted">{photo.trip_title}</span>
         </div>
-        <div className="actions">
-          <button className="button favorite" aria-pressed={photo.favorite} disabled={locked} onClick={() => save({ favorite: !photo.favorite })}>
-            <Heart size={17} aria-hidden="true" fill={photo.favorite ? 'currentColor' : 'none'} />Favorite
-          </button>
-          {draft === null && (
-            <>
-              <button className="button" ref={editButton} disabled={locked} onClick={() => { setSavedCaption(null); setDraft(photo.caption) }}>
-                <Pencil size={16} aria-hidden="true" />{photo.caption ? 'Edit caption' : 'Add caption'}
-              </button>
-              <a className="button" href={'?' + mapLink}><MapPin size={16} aria-hidden="true" />View stop</a>
-            </>
-          )}
-        </div>
+        {draft === null && (
+          <div className="photo-actions">
+            <button className="button favorite" aria-pressed={photo.favorite} disabled={locked} onClick={() => save({ favorite: !photo.favorite })}>
+              <Heart size={17} aria-hidden="true" fill={photo.favorite ? 'currentColor' : 'none'} />Favorite
+            </button>
+            <button className="button" ref={editButton} disabled={locked} onClick={() => { setSavedCaption(null); setDraft(photo.caption) }}>
+              <Pencil size={16} aria-hidden="true" />{photo.caption ? 'Edit caption' : 'Add caption'}
+            </button>
+            <a className="button" href={'?' + mapLink}><MapPin size={16} aria-hidden="true" />View stop</a>
+          </div>
+        )}
       </div>
-      {savedCaption === photo.id && <span className="muted" role="status">Caption saved.</span>}
+      {savedCaption === photo.id && <span className="caption-saved" role="status">Caption saved.</span>}
       {draft !== null && (
         <form className="caption-editor" onSubmit={(event) => {
           event.preventDefault()
@@ -225,7 +225,6 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
       )}
       {loading && <p className="muted" role="status">Loading photos…</p>}
       {saving && <p className="muted" role="status">Updating {photo.video_url ? 'video' : 'photo'}…</p>}
-      {error && <p className="error" role="alert">{error}</p>}
     </PhotoDialog>
   )
 }
@@ -250,8 +249,9 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
   const name = compact ? placeName + ' gallery' : 'Photo library'
   const data = gallery.data
   const photos = data?.results ?? []
-  const hasVideo = photos.some((photo) => photo.video_url)
-  const unit = data?.count === 1 ? (hasVideo ? 'video' : 'photo') : (hasVideo ? 'items' : 'photos')
+  const videosOnly = new URLSearchParams(scope).get('media_type') === 'video'
+  const hasVideo = videosOnly || photos.some((photo) => photo.video_url)
+  const unit = data?.count === 1 ? (hasVideo ? 'video' : 'photo') : videosOnly ? 'videos' : hasVideo ? 'items' : 'photos'
 
   useEffect(() => {
     setPreview(null)
@@ -274,17 +274,17 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
   }
 
   return (
-    <section className={compact ? 'panel form-stack gallery' : 'form-stack library'} aria-label={name}>
-      <div className="section-heading">
+    <section className={compact ? 'media-gallery gallery panel' : 'media-gallery library'} aria-label={name}>
+      <div className="gallery-toolbar">
         <div className="gallery-heading">
           {compact && <h2>{placeName}</h2>}
-          {data && <p ref={count} tabIndex={-1} className="muted" role="status">{data.count} {unit}</p>}
+          {data && <p ref={count} tabIndex={-1} className="gallery-count" role="status">{data.count} {unit}</p>}
         </div>
-        {onExpand && <button className="icon-button" onClick={onExpand} aria-label="Expand gallery"><ArrowUpRight size={21} aria-hidden="true" /></button>}
-        {onClose && <button className="icon-button" onClick={onClose} aria-label={'Close ' + name}><X size={19} aria-hidden="true" /></button>}
+        {onExpand && <button className="icon-button" onClick={onExpand} aria-label="Expand gallery" title="Expand gallery"><ArrowUpRight size={20} aria-hidden="true" /></button>}
+        {onClose && <button className="icon-button" onClick={onClose} aria-label={'Close ' + name} title="Close gallery"><X size={18} aria-hidden="true" /></button>}
       </div>
       {children}
-      {gallery.loading && <p role="status" className="muted">Loading photos…</p>}
+      {gallery.loading && <p role="status" className="muted">Loading {videosOnly ? 'videos' : 'photos'}…</p>}
       {gallery.error && (
         <div className="actions">
           <p role="alert" className="error">{gallery.error}</p>
@@ -292,18 +292,28 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
           {page > 1 && <button className="button" onClick={() => onPage(1)}>First page</button>}
         </div>
       )}
-      {data && !photos.length && <p className="muted">{compact ? 'No approved photos here yet.' : 'No approved photos match this view. Try changing the filters or reviewing your imports.'}</p>}
+      {data && !photos.length && (
+        <div className="gallery-empty">
+          <Images size={27} aria-hidden="true" />
+          <p>{compact ? 'No approved photos here yet.' : `No approved ${unit} match this view. Try changing the filters or reviewing your imports.`}</p>
+        </div>
+      )}
       {!!photos.length && (
-        <ul ref={grid} className="photo-grid">
+        <ul ref={grid} className="photo-grid" role="list">
           {photos.map((photo, index) => (
             <li key={photo.id}>
-              <button className="gallery-photo" onClick={() => setPreview(index)}
-                aria-label={`Open ${photo.video_url ? 'video' : 'photo'} ${data!.offset + index + 1}, ${photoDate(photo)}, ${photo.place_name}${photo.favorite ? ', favorite' : ''}`}>
-                <MediaThumbnail photo={photo} alt={photo.caption} />
-                {photo.favorite && <span className="gallery-photo-icon"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
+              <button className="gallery-entry" onClick={() => setPreview(index)}
+                aria-label={`Open ${photo.video_url ? 'video' : 'photo'} ${data!.offset + index + 1}, ${mediaDate(photo)}, ${photo.place_name}${photo.favorite ? ', favorite' : ''}`}>
+                <span className="gallery-photo">
+                  <MediaThumbnail photo={photo} alt={photo.caption} />
+                  {photo.favorite && <span className="gallery-photo-icon"><Heart size={15} fill="currentColor" aria-hidden="true" /></span>}
+                </span>
+                <span className="gallery-info">
+                  {!compact && <strong title={photo.place_name}>{photo.place_name}</strong>}
+                  <span className="gallery-date">{mediaDate(photo)}</span>
+                  {!compact && <span className="gallery-trip" title={photo.trip_title}>{photo.trip_title}</span>}
+                </span>
               </button>
-              {!compact && <strong>{photo.place_name}</strong>}
-              <p className="muted">{photoDate(photo)}{!compact && ' · ' + photo.trip_title}</p>
             </li>
           ))}
         </ul>

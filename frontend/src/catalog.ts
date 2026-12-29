@@ -39,6 +39,7 @@ export interface TripDetail extends Trip {
 
 export interface Pin extends Omit<Place, 'version'> {
   photo_count: number
+  cover?: string | null
 }
 
 export interface Photo {
@@ -71,4 +72,11 @@ export function tripDates(trip: Trip) {
 export function photoDate(photo: Pick<Photo, 'captured_on' | 'captured_at'>) {
   const date = photo.captured_on ?? photo.captured_at?.slice(0, 10)
   return date ? formatDate(date) : 'Date unknown'
+}
+
+export interface TimelineTrip extends Trip {
+  cover: string | null
+  stop_count: number
+  photo_count: number
+  video_count: number
 }

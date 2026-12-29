@@ -97,14 +97,15 @@ class ReviewPhotos(APIView):
         values = serializer.validated_data
         photo_ids = set(values["photo_ids"])
         run = values["run"]
+        destination_trip = values.get("destination_trip", run.trip_id)
         photos = Photo.objects.filter(pk__in=photo_ids).filter(pk__in=run.items.values("photo_id"))
         visit = None
         if values.get("visit") is not None:
             visit = Visit.objects.select_for_update().filter(pk=values["visit"]).first()
             if visit is None:
                 raise StaleEdit("That stop was removed. Refresh the batch and choose another stop.")
-            if run.trip_id != visit.trip_id:
-                raise serializers.ValidationError({"visit": "Choose a stop from this import's trip."})
+            if destination_trip != visit.trip_id:
+                raise serializers.ValidationError({"visit": "Choose a stop from the selected trip."})
             # Read the destination only after locking the visit that points to it.
             visit.place = Place.objects.select_for_update().get(pk=visit.place_id)
             if visit.assignment_version != values["visit_version"]:
@@ -124,7 +125,7 @@ class ReviewPhotos(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
         if not values["confirm_other_trip"]:
-            if any(photo.visit_id and photo.visit.trip_id != run.trip_id for photo in locked):
+            if any(photo.visit_id and photo.visit.trip_id != destination_trip for photo in locked):
                 return Response(
                     {"detail": "Some photos belong to another trip. Refresh the batch and confirm the change."},
                     status=status.HTTP_409_CONFLICT,

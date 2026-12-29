@@ -1,0 +1,96 @@
+.local-map { isolation: isolate; }
+.local-map .map-canvas {
+  z-index: 0;
+  background: #bcdfe0;
+  font: inherit;
+}
+.local-map .leaflet-container::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: linear-gradient(90deg, #4d8b7b11 1px, transparent 1px), linear-gradient(#4d8b7b11 1px, transparent 1px);
+  background-size: 72px 72px;
+  pointer-events: none;
+  z-index: 300;
+}
+.atlas-country { display: grid; place-items: center; color: #526759; text-transform: uppercase; font-size: .625rem; font-weight: 700; letter-spacing: .135em; text-shadow: 0 1px 3px #ffffffcf; text-align: center; }
+.atlas-country span { max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.local-map .memory-pin {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  border: 3px solid white;
+  border-radius: .74rem;
+  background: #20554f;
+  box-shadow: 0 5px 12px #133e3844, 0 1px 4px #153e3840;
+  transition: transform .18s ease;
+}
+.memory-pin::before { content: ''; width: 11px; height: 11px; background: white; border-radius: 50%; }
+.memory-pin::after { content: ''; position: absolute; bottom: -6px; width: 10px; height: 10px; transform: rotate(45deg); background: white; border-radius: 2px; }
+.local-map .memory-pin img { position: absolute; z-index: 1; object-fit: cover; border-radius: .55rem; inset: 0; width: 100%; height: 100%; }
+.memory-pin span {
+  position: absolute;
+  z-index: 2;
+  top: -.67rem;
+  right: -.72rem;
+  display: grid;
+  place-items: center;
+  border: 2px solid white;
+  border-radius: 20px;
+  font: 750 .74rem/1 "DM Sans Variable", sans-serif;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  padding: 0 .27rem;
+  background: #153e38;
+  color: white;
+}
+.memory-pin[aria-pressed=true], .memory-pin:focus-visible { outline: 3px solid #c54a27; outline-offset: 2px; }
+.memory-pin[aria-pressed=true] span { background: #ae3f24; }
+.memory-pin:hover { transform: translateY(-3px) scale(1.06); }
+.atlas-zoom, .local-map .map-fit-control {
+  border: 1px solid #214f4424;
+  background: #fffffffa;
+  border-radius: .67rem;
+  box-shadow: 0 2px 8px #173c3319;
+}
+.atlas-zoom { position: absolute; top: .85rem; right: .85rem; overflow: hidden; }
+.atlas-zoom button { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; border: 0; background: transparent; color: var(--pine); }
+.atlas-zoom button:focus-visible { outline-offset: -3px; }
+.atlas-zoom button:hover { background: var(--sage); }
+.atlas-zoom button + button { border-top: 1px solid var(--border); }
+.atlas-credit { position: absolute; inset: auto .6rem .55rem auto; padding: 3px 7px; background: #ffffffc9; border-radius: .32rem; font-size: .66rem; color: #4d6862; }
+.local-map .map-nearby { display: flex; flex-direction: column; top: 4rem; bottom: auto; max-height: calc(100% - 5rem); background: white; }
+.local-map .map-nearby ul { min-height: 0; max-height: 18rem; }
+.local-map .map-nearby img { width: 2.25rem; height: 2.25rem; flex-shrink: 0; border-radius: .45rem; object-fit: cover; }
+.local-map .map-nearby li span { flex: 1; }
+.map-nearby .cluster-zoom { display: flex; align-items: center; gap: .35rem; font-size: .84rem; font-weight: 650; color: #a53920; }
+@media (max-width: 440px) {
+  .local-map .map-view-controls { gap: .3rem; left: .6rem; }
+  .local-map .map-fit-control { padding: .35rem .52rem; gap: .32rem; font-size: .78rem; }
+  .local-map .map-nearby { width: calc(100% - 1.7rem); }
+}
+@media (prefers-reduced-motion: reduce) { .memory-pin { transition: none; } }
+.memory-pin small {
+  position: absolute;
+  top: calc(100% + 10px);
+  width: max-content;
+  max-width: 8rem;
+  line-height: 1.2;
+  padding: .18rem .4rem;
+  border-radius: .35rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #163732;
+  background: #fffefaed;
+  box-shadow: 0 1px 4px #22463e16;
+  font-size: .72rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+.memory-pin[aria-pressed=true] small { color: white; background: #98472e; }
+.local-map .map-modes { z-index: 3; }

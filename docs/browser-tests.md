@@ -21,4 +21,6 @@ Other cases cover cancelled navigation with unsaved edits, changes to a stop or 
 
 The Instagram test uses FFmpeg with the libx264 encoder to generate a silent synthetic story, then checks filtering, playback, seeking, approval and gallery playback. Put FFmpeg on PATH or set `PINFRAME_FFMPEG` to the executable. This test skips when FFmpeg is unavailable.
 
-The journal test runs without WebGL. The map tests check the saved map preference and verify that the archive and stop editor still work if the map fails to load. A software-rendered map with a local style fixture checks that controls leave pins clickable at desktop and mobile widths. The suite blocks external requests.
+The journal test runs without WebGL. Map tests cover local clusters, zoom, saved visibility and the fallback when the map fails to load. They check pin accessibility on desktop and mobile and verify that the archive only requests the street map when selected. An intercepted style fixture exercises the detailed map. The suite blocks external requests.
+
+The cross-trip review test switches destination trips, confirms that the old stop selection clears, and checks the resulting approval and unchanged import batch.
