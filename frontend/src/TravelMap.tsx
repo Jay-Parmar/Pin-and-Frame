@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Crosshair, Minus, Plus, Route, X, ZoomIn } from 'lucide-react'
+import { Crosshair, Minus, Plus, Route } from 'lucide-react'
 import * as L from 'leaflet'
+import type { Position } from 'geojson'
 import { feature } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import world from 'world-atlas/countries-110m.json'
-import type { Coordinates, Place } from './catalog'
+import type { Coordinates } from './catalog'
+import { memoryPin, NearbyPlaces } from './AtlasPins'
+import type { MapPoint } from './AtlasPins'
 import 'leaflet/dist/leaflet.css'
 import './map.css'
 import './atlas.css'
@@ -12,7 +15,7 @@ import './atlas.css'
 const StreetMap = lazy(() => import('./StreetMap'))
 const atlas = world as unknown as Topology<{ countries: GeometryCollection<{ name: string }> }>
 const countries = feature(atlas, atlas.objects.countries)
-const land = ['#e6ead9', '#f1f0df', '#e9eddf', '#f3f1e7', '#e8e8d7']
+const land = ['#e6eadb', '#f4f0de', '#e9eddd', '#f7f2e3', '#eae8d5']
 
 // TopoJSON joins the two edges of the world. Keep each coast continuous
 // when projecting to a flat map, including the land around the South Pole.
@@ -30,15 +33,11 @@ for (const { geometry } of countries.features) {
   }
 }
 
-interface MapPoint extends Omit<Place, 'version'> {
-  photo_count?: number
-  cover?: string | null
-}
-
 export interface TravelMapProps {
   points: MapPoint[]
   stops?: readonly { place: Coordinates }[]
   selected?: string | null
+  highlighted?: string | null
   onSelect?: (id: string) => void
   onPick?: (coordinates: Coordinates) => void
   detailed?: boolean
@@ -57,7 +56,7 @@ function coordinate(p: Coordinates, center: number) {
 }
 
 // Use the shortest longitude interval, including trips over the date line.
-function fit(map: L.Map, points: MapPoint[]) {
+function fit(map: L.Map, points: MapPoint[], maxZoom = 10) {
   if (!points.length) {
     map.setView([20, 5], 1, { animate: false })
     return
@@ -73,7 +72,7 @@ function fit(map: L.Map, points: MapPoint[]) {
   let middle = start + (360 - gap) / 2
   if (middle > 180) middle -= 360
   map.fitBounds(L.latLngBounds(points.map(p => coordinate(p, middle))), {
-    paddingTopLeft: [45, 87], paddingBottomRight: [81, 84], maxZoom: 10, animate: false,
+    paddingTopLeft: [47, 94], paddingBottomRight: [88, 87], maxZoom, animate: false,
   })
 }
 
@@ -87,11 +86,80 @@ function groupPins(map: L.Map, points: MapPoint[], selected?: string | null) {
     const anchor = coordinate(p, center)
     const { x, y } = map.latLngToContainerPoint(anchor)
     if (x < -32 || x > width + 32 || y < -32 || y > height + 32) continue
-    const existing = groups.find(g => Math.abs(g.x - x) < 62 && Math.abs(g.y - y) < 63)
+    const existing = groups.find(g => Math.abs(g.x - x) < 73 && Math.abs(g.y - y) < 72)
     if (existing) existing.pins.push(p)
     else groups.push({ pins: [p], anchor, x, y })
   }
   return groups
+}
+
+// Reserve space for both the pins and earlier labels, starting with the selected place.
+function labelledGroups(groups: Group[], size: L.Point, selected?: string | null) {
+  const labelled = new Set<Group>()
+  for (const group of groups) {
+    const { pins, x, y } = group
+    const active = pins[0].id === selected
+    if (!active && (pins.length > 1 || x < 70 || x > size.x - 70 || y > size.y - 90)) continue
+    if (groups.some(other => other !== group && Math.abs(other.x - x) < 110
+        && other.y > y && other.y - y < 94)) continue
+    if (Array.from(labelled).some(other => Math.abs(other.x - x) < 136 && Math.abs(other.y - y) < 27)) continue
+    labelled.add(group)
+  }
+  return labelled
+}
+
+// Keep the graticule tied to geographic coordinates as the map is panned and zoomed.
+function drawGrid(map: L.Map) {
+  const width = map.getPixelWorldBounds().getSize().x
+  const target = 110 * 360 / width
+  const step = [.005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 15, 30, 45, 90].find(n => n >= target) ?? 90
+  const bounds = map.getBounds().pad(.4)
+  const north = Math.min(bounds.getNorth(), 85)
+  const south = Math.max(bounds.getSouth(), -85)
+  const west = bounds.getWest()
+  const east = bounds.getEast()
+  const lines: L.LatLngTuple[][] = []
+  for (let lon = Math.ceil(west / step) * step; lon <= east; lon += step) {
+    lines.push([[south, lon], [north, lon]])
+  }
+  for (let lat = Math.ceil(south / step) * step; lat <= north; lat += step) {
+    lines.push([[lat, west], [lat, east]])
+  }
+  return lines
+}
+
+// Place names on a wide strip of land in the largest polygon. A bounding box
+// across all islands and overseas territories can put a label in the ocean.
+function countryLabel(polygons: Position[][][]) {
+  const area = (ring: Position[]) => {
+    let sum = 0
+    for (let i = 1; i < ring.length; i++) {
+      const [x, y] = ring[i - 1], [u, v] = ring[i]
+      sum += x * v - y * u
+    }
+    return Math.abs(sum)
+  }
+  const largest = polygons.reduce((a, b) => area(a[0]) >= area(b[0]) ? a : b)
+  const latitudes = largest[0].map(p => p[1])
+  const south = Math.min(...latitudes), north = Math.max(...latitudes)
+  let best = { point: L.latLng(0, 0), span: 0, score: 0 }
+  for (const fraction of [.5, .4, .6, .3, .7]) {
+    const lat = south + (north - south) * fraction
+    const crossings: number[] = []
+    for (const ring of largest) {
+      for (let i = 1; i < ring.length; i++) {
+        const [x, y] = ring[i - 1], [u, v] = ring[i]
+        if ((y > lat) !== (v > lat)) crossings.push(x + (lat - y) * (u - x) / (v - y))
+      }
+    }
+    crossings.sort((a, b) => a - b)
+    for (let i = 1; i < crossings.length; i += 2) {
+      const span = crossings[i] - crossings[i - 1]
+      const score = span * (1 - Math.abs(fraction - .5))
+      if (score > best.score) best = { point: L.latLng(lat, crossings[i] - span / 2), span, score }
+    }
+  }
+  return best
 }
 
 function drawCountries(map: L.Map) {
@@ -103,17 +171,16 @@ function drawCountries(map: L.Map) {
     return L.geoJSON(countries, {
       coordsToLatLng: ([lng, lat]) => L.latLng(Math.max(-85, Math.min(85, lat)), lng + offset),
       interactive: false,
-      style: () => ({ fillColor: land[color++ % land.length], color: '#b6c8b6', weight: .9, fillOpacity: 1 }),
-      onEachFeature: (f, layer) => {
-        if (offset || !(layer instanceof L.Polygon)) return
-        const box = layer.getBounds()
-        const span = box.getEast() - box.getWest()
-        if (span < 2 || span > 150) return
-        labels.push({ point: box.getCenter(), name: f.properties.name, span })
+      style: () => ({ fillColor: land[color++ % land.length], color: '#adbfae', weight: .85, fillOpacity: 1 }),
+      onEachFeature: ({ geometry, properties }) => {
+        if (offset || (geometry.type !== 'Polygon' && geometry.type !== 'MultiPolygon')) return
+        const { point, span } = countryLabel(geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates)
+        if (span >= 2 && span <= 150) labels.push({ point, name: properties.name, span })
       },
     })
   }
   copies.set(0, draw(0).addTo(map))
+  const grid = L.polyline([], { color: '#3b7266', weight: 1, opacity: .08, interactive: false }).addTo(map)
   labels.sort((a, b) => b.span - a.span)
   return (groups: Group[]) => {
     const bounds = map.getBounds()
@@ -125,13 +192,18 @@ function drawCountries(map: L.Map) {
         copies.delete(side)
       }
     }
+    grid.setLatLngs(drawGrid(map)).bringToFront()
     names.clearLayers()
     const placed: L.Point[] = []
+    const size = map.getSize()
     for (const { point, name, span } of labels) {
       if (span * map.getPixelWorldBounds().getSize().x / 360 < name.length * 7 + 18) continue
       const pos = L.latLng(point.lat, point.lng + 360 * Math.round((map.getCenter().lng - point.lng) / 360))
       if (!bounds.contains(pos)) continue
       const at = map.latLngToContainerPoint(pos)
+      if (at.x < 68 || at.x > size.x - 68 || at.y < 22 || at.y > size.y - 32) continue
+      if (at.x < 195 && (at.y < 68 || at.y > size.y - 72)) continue
+      if (at.x > size.x - 125 && (at.y < 110 || at.y > size.y - 72)) continue
       if (groups.some(g => Math.abs(g.x - at.x) < 80 && Math.abs(g.y - at.y) < 52)
         || placed.some(p => Math.abs(p.x - at.x) < 117 && Math.abs(p.y - at.y) < 28)) continue
       placed.push(at)
@@ -143,13 +215,14 @@ function drawCountries(map: L.Map) {
   }
 }
 
-function LocalMap({ points, selected, stops, onSelect }: TravelMapProps) {
+function LocalMap({ points, selected, stops, highlighted, onSelect }: TravelMapProps) {
   const canvas = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const latest = useRef({ points, selected, onSelect })
   const renderPins = useRef<() => void>(() => {})
   const fitted = useRef(true)
-  const close = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const buttons = useRef(new Map<string, HTMLButtonElement>())
   const [open, setOpen] = useState<Group | null>(null)
   const [route, setRoute] = useState(true)
 
@@ -167,61 +240,46 @@ function LocalMap({ points, selected, stops, onSelect }: TravelMapProps) {
     mapRef.current = map
     fit(map, latest.current.points)
     const labels = drawCountries(map)
-    const markers = new Map<string, L.Marker>()
+    L.control.scale({ imperial: false, position: 'bottomright', maxWidth: 74 }).addTo(map)
+    const markers = new Map<string, { marker: L.Marker; button: HTMLButtonElement }>()
     const manual = () => { fitted.current = false }
     map.on('dragstart zoomstart', manual)
     function paint() {
       const { points, selected } = latest.current
       const groups = groupPins(map, points, selected)
+      const labelled = labelledGroups(groups, map.getSize(), selected)
       const active = new Set<string>()
+      buttons.current.clear()
       labels(groups)
       for (const group of groups) {
         const first = group.pins[0]
         const count = group.pins.length
-        const label = count === 1 && group.x > 70 && group.x < map.getSize().x - 70
-          && group.y < map.getSize().y - 78 && !groups.some(other => other !== group
-            && Math.abs(other.x - group.x) < 112 && other.y > group.y && other.y - group.y < 88)
-        const key = group.pins.map(p => p.id).join(':') + (first.cover ?? '') + (label ? ':label' : '')
+        const key = group.pins.map(p => p.id).join(':') + group.pins.slice(0, 3).map(p => p.cover).join(':')
         active.add(key)
-        if (markers.has(key)) {
-          const marker = markers.get(key)!
-          marker.setLatLng(group.anchor)
-          marker.getElement()?.querySelector('button')?.setAttribute('aria-pressed', String(first.id === selected))
-          continue
-        }
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'memory-pin'
-        button.title = count > 1 ? count + ' nearby places' : first.name
-        button.setAttribute('aria-label', button.title)
+        let entry = markers.get(key)
+        if (!entry) {
+          const button = memoryPin(group.pins)
+          const icon = L.divIcon({ className: 'atlas-anchor', iconSize: [46, 46], html: button })
+          const marker = L.marker(group.anchor, { icon, keyboard: false, interactive: false }).addTo(map)
+          L.DomEvent.disableClickPropagation(button)
+          entry = { marker, button }
+          markers.set(key, entry)
+        } else entry.marker.setLatLng(group.anchor)
+        const { button } = entry
+        for (const pin of group.pins) buttons.current.set(pin.id, button)
+        button.classList.toggle('pin-labelled', labelled.has(group))
         button.setAttribute('aria-pressed', String(first.id === selected))
-        if (first.cover) {
-          const image = document.createElement('img')
-          image.alt = ''
-          image.src = first.cover
-          image.draggable = false
-          image.onerror = () => image.remove()
-          button.appendChild(image)
-        }
-        if (count > 1) {
-          const badge = document.createElement('span')
-          badge.textContent = String(count)
-          button.appendChild(badge)
-        } else if (label) {
-          const name = document.createElement('small')
-          name.textContent = first.name
-          button.appendChild(name)
-        }
-        const icon = L.divIcon({ className: 'atlas-anchor', iconSize: [46, 46], html: button })
-        const marker = L.marker(group.anchor, { icon, keyboard: false, interactive: false }).addTo(map)
-        L.DomEvent.disableClickPropagation(button)
+        button.querySelector('small')!.textContent = first.id === selected ? first.name : button.title
         button.onclick = () => {
-          if (count > 1) setOpen(group)
-          else latest.current.onSelect?.(first.id)
+          if (count === 1) {
+            latest.current.onSelect?.(first.id)
+            return
+          }
+          trigger.current = button
+          setOpen(group)
         }
-        markers.set(key, marker)
       }
-      for (const [key, marker] of markers) {
+      for (const [key, { marker }] of markers) {
         if (!active.has(key)) { marker.remove(); markers.delete(key) }
       }
     }
@@ -244,6 +302,7 @@ function LocalMap({ points, selected, stops, onSelect }: TravelMapProps) {
       map.off('movestart click', dismiss)
       map.off('moveend', paint)
       map.remove()
+      buttons.current.clear()
       mapRef.current = null
     }
   }, [])
@@ -272,15 +331,33 @@ function LocalMap({ points, selected, stops, onSelect }: TravelMapProps) {
       positions.push(pt)
       center = pt.lng
     }
-    const path = L.polyline(positions, { color: '#ad452d', weight: 3, dashArray: '5 6', interactive: false }).addTo(map)
+    const path = L.layerGroup([
+      L.polyline(positions, { color: '#fffdf5', weight: 5, opacity: .78, interactive: false }),
+      L.polyline(positions, { color: '#ad452d', weight: 2.5, dashArray: '5 6', interactive: false }),
+    ]).addTo(map)
     return () => { path.remove() }
   }, [stops, route])
 
-  useEffect(() => { if (open) close.current?.focus({ preventScroll: true }) }, [open])
-  function dismiss() {
+  useEffect(() => {
+    if (!open) return
+    const button = trigger.current
+    button?.setAttribute('aria-expanded', 'true')
+    return () => button?.setAttribute('aria-expanded', 'false')
+  }, [open])
+  useEffect(() => {
+    if (!highlighted) return
+    const button = buttons.current.get(highlighted)
+    button?.classList.add('pin-preview')
+    return () => { button?.classList.remove('pin-preview') }
+  }, [highlighted, points, selected])
+
+  function dismiss(restore = true) {
     setOpen(null)
-    canvas.current?.focus({ preventScroll: true })
+    const target = restore && trigger.current?.isConnected ? trigger.current : canvas.current
+    target?.focus({ preventScroll: true })
   }
+  const canZoom = open && open.pins.some(p => p.latitude !== open.pins[0].latitude || p.longitude !== open.pins[0].longitude)
+    && mapRef.current && mapRef.current.getZoom() < mapRef.current.getMaxZoom()
   return (
     <div className="map-frame atlas-map local-map" role="region" aria-label="Travel map">
       <div className="map-canvas" ref={canvas} aria-label="Pan with the arrow keys, zoom with plus and minus" />
@@ -299,23 +376,9 @@ function LocalMap({ points, selected, stops, onSelect }: TravelMapProps) {
         <button type="button" aria-label="Zoom out" onClick={() => mapRef.current?.zoomOut()}><Minus size={18}/></button>
       </div>
       <span className="atlas-credit">Natural Earth · Leaflet</span>
-      {open && (
-        <div className="map-nearby" role="region" aria-label="Nearby places" onKeyDown={e => { if (e.key === 'Escape') dismiss() }}>
-          <div className="map-nearby-heading">
-            <strong>{open.pins.length} nearby places</strong>
-            <button type="button" ref={close} aria-label="Close nearby places" onClick={dismiss}><X size={16}/></button>
-          </div>
-          <button className="cluster-zoom" type="button" onClick={() => { fit(mapRef.current!, open.pins); dismiss() }}>
-            <ZoomIn size={15}/> Zoom to group
-          </button>
-          <ul>{open.pins.map(pin => <li key={pin.id}>
-            <button type="button" onClick={() => { dismiss(); onSelect?.(pin.id) }}>
-              {pin.cover && <img src={pin.cover} alt="" loading="lazy" />}
-              <span>{pin.name}</span><small>{pin.photo_count || ''}</small>
-            </button>
-          </li>)}</ul>
-        </div>
-      )}
+      {open && <NearbyPlaces key={open.pins[0].id} pins={open.pins} selected={selected} onDismiss={dismiss}
+        onZoom={canZoom ? () => { fit(mapRef.current!, open.pins, 15); dismiss(false) } : undefined}
+        onSelect={id => { dismiss(false); onSelect?.(id) }} />}
     </div>
   )
 }
