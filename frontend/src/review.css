@@ -71,7 +71,6 @@
 .review-preview-controls .button[aria-pressed="true"]:hover:not(:disabled) { background: var(--pine-hover); }
 .review-media-filters { gap: .25rem .75rem; }
 .review-media-filters select { width: auto; min-height: 2.45rem; padding-block: .4rem; font-size: .88rem; }
-.review-media-filters .check { min-height: 2.45rem; cursor: pointer; font-size: .85rem; }
 .review-link {
   display: inline-flex;
   align-items: center;
@@ -178,6 +177,11 @@
   cursor: zoom-in;
 }
 .review-preview img { width: 100%; height: 100%; object-fit: cover; }
+.review-grid[data-portrait="true"] .review-frame { aspect-ratio: 4 / 5; }
+.review-grid[data-portrait="true"] .review-preview img, .review-preview[data-full-frame="true"] img {
+  object-fit: contain;
+  background: #142c2b;
+}
 .review-preview .photo-missing { display: grid; justify-items: center; gap: .45rem; font-size: .84rem; }
 .review-gps {
   position: absolute;
@@ -286,7 +290,8 @@
   .review-batch { grid-template-columns: minmax(0, 1fr); gap: .8rem; padding: .8rem; }
   .review-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .review-filter { padding-inline: .1rem; font-size: .82rem; }
-  .review-media-filters { flex-basis: 100%; }
+  .review-media-filters { flex-basis: 100%; gap: .25rem .45rem; }
+  .review-media-filters select { flex: 1; min-width: 5.4rem; font-size: .82rem; padding-inline: .35rem; }
   .review-grid { grid-template-columns: repeat(auto-fill, minmax(min(44%, 10.5rem), 1fr)); gap: 1rem .75rem; }
   .review-select-bar { top: 0; }
   .review-stream { scroll-margin-top: .5rem; }

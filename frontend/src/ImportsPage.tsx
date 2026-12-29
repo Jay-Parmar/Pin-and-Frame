@@ -10,6 +10,7 @@ import { MediaThumbnail } from './MediaThumbnail'
 import { confirmDiscard, pageNumber } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { PhotoDialog } from './PhotoDialog'
+import { StopComparison } from './StopComparison'
 import { useApi, useList } from './useData'
 import { VisitEditor } from './VisitEditor'
 import './workflow.css'
@@ -52,6 +53,7 @@ interface ImportItem {
 
 const reviewStates = ['pending', 'approved', 'ignored', 'failed', 'skipped', 'all'] as const
 type ReviewFilter = typeof reviewStates[number]
+type GpsFilter = '' | '0' | '1'
 const reviewLabels: Record<ReviewFilter, string> = {
   pending: 'To review', approved: 'Approved', ignored: 'Ignored', failed: 'Failed', skipped: 'Skipped', all: 'All items',
 }
@@ -90,7 +92,7 @@ function BatchFilters({ run, status, mediaType, gps, onFilter }: {
   run: ImportRun
   status: ReviewFilter
   mediaType: string
-  gps: boolean
+  gps: GpsFilter
   onFilter: ChangeQuery
 }) {
   const { imported, reused, failed, skipped } = run.counts
@@ -116,10 +118,11 @@ function BatchFilters({ run, status, mediaType, gps, onFilter }: {
             <option value="photo">Photos</option>
             <option value="video">Videos</option>
           </select>
-          <label className="check">
-            <input type="checkbox" checked={gps} onChange={(event) => onFilter({ gps: event.target.checked ? '1' : null })} />
-            With GPS
-          </label>
+          <select aria-label="GPS filter" value={gps} onChange={(event) => onFilter({ gps: event.target.value || null })}>
+            <option value="">Any GPS</option>
+            <option value="1">With GPS</option>
+            <option value="0">No GPS</option>
+          </select>
           {filtered && <button className="review-link" onClick={() => onFilter({ media_type: null, gps: null })}>
             <X size={15} aria-hidden="true" />Clear
           </button>}
@@ -170,6 +173,7 @@ function ReviewTile({ item, showResult, suggestion, assigned, otherTrip, assigne
     <li className="review-tile" data-selected={selected}>
       <div className="review-frame">
         <button type="button" className="review-preview" onClick={onPreview}
+          data-full-frame={photo.height > photo.width || photo.width > photo.height * 1.8}
           aria-label={photo.video_url ? `Preview video ${name}` : `Preview ${name}`}>
           <MediaThumbnail photo={photo} />
           {gps && <span className="review-gps" aria-hidden="true"><LocateFixed size={13} />GPS</span>}
@@ -252,6 +256,7 @@ function ReviewItems({
   const assignmentTitle = useRef<HTMLHeadingElement>(null)
   const stopTitle = useRef<HTMLHeadingElement>(null)
   const photos = Array.from(new Map(results.flatMap(({ photo }) => photo ? [[photo.id, photo] as const] : [])).values())
+  const mostlyPortrait = photos.filter((photo) => photo.height > photo.width).length > photos.length / 2
   const unit = photos.some((photo) => photo.video_url) ? 'items' : 'photos'
   const photoIds = photos.map((photo) => photo.id)
   const selection = photos.filter((photo) => selected.has(photo.id))
@@ -436,7 +441,7 @@ function ReviewItems({
               </nav>
             )}
           </div>
-          <ul className={photos.length ? 'review-grid' : 'review-files'} role="list">
+          <ul className={photos.length ? 'review-grid' : 'review-files'} role="list" data-portrait={mostlyPortrait}>
             {results.map((item) => {
               const photo = item.photo
               return (
@@ -528,6 +533,12 @@ function ReviewItems({
               <button type="button" className="button quiet review-add-stop" disabled={busy || !target} onClick={() => newStop ? stopTitle.current?.focus() : setNewStop({})}>
                 <Plus size={16} aria-hidden="true" />{newStop ? 'Finish adding stop' : 'Add stop'}
               </button>
+              {stop && !changedStop && !newStop && !busy && (
+                  <StopComparison key={stop.id} stop={stop} onOpen={() => setExpanded(true)} selection={selection.map((photo) => ({
+                  ...photo,
+                  published_at: results.find((item) => item.photo?.id === photo.id)?.published_at,
+                }))} />
+              )}
               <details className="workflow-disclosure review-date-options">
                 <summary><CalendarDays size={16} aria-hidden="true" />{dateMode === 'keep' ? 'Adjust capture date' : dateMode === 'clear' ? 'Clear capture date' : 'Set capture date'}<ChevronDown size={16} aria-hidden="true" /></summary>
                 <div className="form-stack">
@@ -600,7 +611,7 @@ function ReviewQueue({ run, trip, trips, onVisitSaved, status, mediaType, gps, p
   onVisitSaved: () => void
   status: ReviewFilter
   mediaType: string
-  gps: boolean
+  gps: GpsFilter
   page: number
   nextBatch?: ImportRun
   notice?: string
@@ -613,7 +624,7 @@ function ReviewQueue({ run, trip, trips, onVisitSaved, status, mediaType, gps, p
   const query = new URLSearchParams({ status, page: String(page) })
   if (byPhoto) query.set('unique', '1')
   if (mediaType) query.set('media_type', mediaType)
-  if (gps) query.set('gps', '1')
+  if (gps) query.set('gps', gps)
   const items = useApi<PageResult<ImportItem>>(`imports/${run.id}/items/?${query}`)
   const data = items.data
 
@@ -667,7 +678,7 @@ function ReviewQueue({ run, trip, trips, onVisitSaved, status, mediaType, gps, p
       <ReviewItems
         key={data.results.map((item) => `${item.id}:${item.photo?.review_token}`).join(',')}
         data={data}
-        filtered={!!mediaType || gps}
+        filtered={!!mediaType || !!gps}
         page={page}
         notice={notice}
         onPage={onPage}
@@ -703,7 +714,8 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
   const status = filterValue(params.get('status'))
   const media = params.get('media_type')
   const mediaType = !sourceOnly(status) && (media === 'photo' || media === 'video') ? media : ''
-  const gps = !sourceOnly(status) && params.get('gps') === '1'
+  const coordinates = params.get('gps')
+  const gps = !sourceOnly(status) && (coordinates === '0' || coordinates === '1') ? coordinates : ''
   const filters = `${status}:${mediaType}:${gps}`
   const page = pageNumber(params)
   const [refresh, setRefresh] = useState(0)
