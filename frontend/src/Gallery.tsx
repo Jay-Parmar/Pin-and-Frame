@@ -4,7 +4,7 @@ import { api, messageFor } from './api'
 import { photoDate } from './catalog'
 import type { PageResult, Photo } from './catalog'
 import { Pagination } from './Pagination'
-import { useUnsavedChanges } from './navigation'
+import { pageNumber, useUnsavedChanges } from './navigation'
 import { PhotoDialog } from './PhotoDialog'
 import { useApi } from './useData'
 
@@ -22,10 +22,36 @@ interface LibraryPage extends PageResult<LibraryPhoto> {
   offset: number
 }
 
-function pagePath(scope: string, page: number) {
+interface ViewerPage {
+  data: LibraryPage
+  index: number
+  page: number
+  outside?: LibraryPhoto
+}
+
+function pagePath(scope: string, page: number | 'last') {
   const query = new URLSearchParams(scope)
   query.set('page', String(page))
   return 'photos/?' + query
+}
+
+async function refreshMatches(scope: string, current: ViewerPage, saved: LibraryPhoto, signal: AbortSignal): Promise<ViewerPage> {
+  // Removing or restoring the final photo can remove or create an entire page.
+  // Edits earlier in the list must stay on the same page even if the total grows.
+  const atEnd = current.outside
+    ? current.index === current.data.results.length
+    : current.data.results.length === 1
+  const path = pagePath(scope, !current.data.next && atEnd ? 'last' : current.page)
+  const data = await api<LibraryPage>(path, { signal })
+  const page = data.previous ? pageNumber(new URL(data.previous, window.location.origin).searchParams) + 1 : 1
+  const index = data.results.findIndex((item) => item.id === saved.id)
+  if (index >= 0) return { data, page, index }
+  const expectedCount = current.data.count - (current.outside ? 0 : 1)
+  if (data.count !== expectedCount) throw new Error('The filtered list changed in another tab.')
+
+  // Keep the edited photo open between its two neighbors, including across pages.
+  const slot = current.data.offset + current.index - data.offset
+  return { data, page, index: Math.max(0, Math.min(slot, data.results.length)), outside: saved }
 }
 
 function PhotoViewer({ initial, index, page, scope, onClose }: {
@@ -33,9 +59,9 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
   index: number
   page: number
   scope: string
-  onClose: (page: number, changed: boolean) => void
+  onClose: (page: number, index: number, changed: boolean) => void
 }) {
-  const [current, setCurrent] = useState({ data: initial, index, page })
+  const [current, setCurrent] = useState<ViewerPage>({ data: initial, index, page })
   const request = useRef<AbortController | null>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
@@ -45,13 +71,14 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
   const [error, setError] = useState('')
   const [draft, setDraft] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
-  const photo = current.data.results[current.index]
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const photo = current.outside ?? current.data.results[current.index]
   const position = current.data.offset + current.index + 1
   const dirty = draft !== null && draft !== photo.caption
   const captionLength = Array.from(draft?.trim() ?? '').length
   const tooLong = captionLength > captionLimit
   const busy = loading || saving
-  const locked = busy || draft !== null
+  const locked = busy || draft !== null || refreshFailed
 
   useUnsavedChanges(dirty)
 
@@ -72,10 +99,10 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
 
   async function move(step: 1 | -1) {
     if (request.current) return
-    const nextIndex = current.index + step
+    const nextIndex = current.index + (step === 1 && current.outside ? 0 : step)
     setError('')
     if (current.data.results[nextIndex]) {
-      setCurrent({ ...current, index: nextIndex })
+      setCurrent({ data: current.data, page: current.page, index: nextIndex })
       return
     }
     const controller = new AbortController()
@@ -109,13 +136,26 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
         `photos/${photo.id}/${field}/`, { method: 'PATCH', body, signal: controller.signal },
       )
       if (controller.signal.aborted) return
-      const results = current.data.results.map((item) => item.id === photo.id ? { ...item, ...updated } : item)
-      setCurrent({ ...current, data: { ...current.data, results } })
       if ('caption' in updated) {
         setSavedCaption(photo.id)
         closeEditor()
       }
       setChanged(true)
+      const saved = { ...photo, ...updated }
+      const filters = new URLSearchParams(scope)
+      if (filters.has(field === 'favorite' ? 'favorite' : 'q')) {
+        try {
+          const next = await refreshMatches(scope, current, saved, controller.signal)
+          if (!controller.signal.aborted) setCurrent(next)
+          return
+        } catch {
+          if (controller.signal.aborted) return
+          setRefreshFailed(true)
+          setError('Your change was saved. Close the preview to reload the filtered photos.')
+        }
+      }
+      const results = current.data.results.map((item) => item.id === photo.id ? saved : item)
+      setCurrent({ ...current, data: { ...current.data, results }, outside: current.outside && saved })
     } catch (error) {
       if (!controller.signal.aborted) setError(messageFor(error))
     } finally {
@@ -130,16 +170,16 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
   return (
     <PhotoDialog
       photo={photo}
-      position={position + ' of ' + current.data.count}
+      position={current.outside ? 'Outside current filters' : position + ' of ' + current.data.count}
       previous={!locked && position > 1 ? () => move(-1) : undefined}
-      next={!locked && position < current.data.count ? () => move(1) : undefined}
+      next={!locked && (current.outside ? position <= current.data.count : position < current.data.count) ? () => move(1) : undefined}
       onClose={() => {
         if (saving) return
         if (draft !== null) {
           if (!dirty || window.confirm('Discard your caption changes?')) closeEditor()
           return
         }
-        onClose(current.page, changed)
+        onClose(refreshFailed ? 1 : current.page, current.index, changed)
       }}
       editing={draft !== null}
     >
@@ -154,7 +194,7 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
           </button>
           {draft === null && (
             <>
-              <button className="button" ref={editButton} disabled={busy} onClick={() => { setSavedCaption(null); setDraft(photo.caption) }}>
+              <button className="button" ref={editButton} disabled={locked} onClick={() => { setSavedCaption(null); setDraft(photo.caption) }}>
                 <Pencil size={16} aria-hidden="true" />{photo.caption ? 'Edit caption' : 'Add caption'}
               </button>
               <a className="button" href={'?' + mapLink}><MapPin size={16} aria-hidden="true" />View stop</a>
@@ -215,20 +255,31 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
   const gallery = useApi<LibraryPage>(pagePath(scope, page))
   const [preview, setPreview] = useState<number | null>(null)
   const grid = useRef<HTMLUListElement>(null)
+  const count = useRef<HTMLParagraphElement>(null)
+  const returnIndex = useRef<number | null>(null)
   const compact = Boolean(placeName)
   const name = compact ? placeName + ' gallery' : 'Photo library'
   const data = gallery.data
   const photos = data?.results ?? []
 
-  function closeViewer(target: number, changed: boolean) {
+  useEffect(() => {
     setPreview(null)
-    const query = new URLSearchParams(scope)
-    if (changed && (query.has('favorite') || query.has('q'))) target = 1
+  }, [page])
+
+  useEffect(() => {
+    if (!data || returnIndex.current === null) return
+    const buttons = grid.current?.querySelectorAll('button')
+    const target = buttons?.[Math.min(returnIndex.current, buttons.length - 1)] ?? count.current
+    target?.focus()
+    returnIndex.current = null
+  }, [data])
+
+  function closeViewer(target: number, index: number, changed: boolean) {
+    setPreview(null)
+    if (!changed && target === page) return
+    returnIndex.current = index
     if (target !== page) onPage(target)
-    else {
-      if (changed) gallery.reload()
-      grid.current?.querySelectorAll('button')[preview ?? 0]?.focus({ preventScroll: true })
-    }
+    else gallery.reload()
   }
 
   return (
@@ -236,7 +287,7 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
       <div className="section-heading">
         <div className="gallery-heading">
           {compact && <h2>{placeName}</h2>}
-          {data && <p className="muted" role="status">{data.count} {data.count === 1 ? 'photo' : 'photos'}</p>}
+          {data && <p ref={count} tabIndex={-1} className="muted" role="status">{data.count} {data.count === 1 ? 'photo' : 'photos'}</p>}
         </div>
         {onExpand && <button className="icon-button" onClick={onExpand} aria-label="Expand gallery"><ArrowUpRight size={21} aria-hidden="true" /></button>}
         {onClose && <button className="icon-button" onClick={onClose} aria-label={'Close ' + name}><X size={19} aria-hidden="true" /></button>}
@@ -264,7 +315,10 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
           ))}
         </ul>
       )}
-      {data && <Pagination page={page} next={data.next} previous={data.previous} onPage={onPage} />}
+      {data && <Pagination page={page} next={data.next} previous={data.previous} onPage={(target) => {
+        returnIndex.current = 0
+        onPage(target)
+      }} />}
       {preview !== null && data && (
         <PhotoViewer initial={data} page={page} index={preview} scope={scope} onClose={closeViewer} />
       )}
