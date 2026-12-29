@@ -42,9 +42,12 @@ class PhotoCaptionTests(TestCase):
         self.api.get("/api/v1/session/")
         return self.api.cookies["csrftoken"].value
 
-    def save_caption(self, caption, token, url=None):
+    def save_caption(self, caption, token, url=None, previous="Original caption"):
         return self.api.patch(
-            url or self.url, {"caption": caption}, format="json", HTTP_X_CSRFTOKEN=token
+            url or self.url,
+            {"caption": caption, "previous_caption": previous},
+            format="json",
+            HTTP_X_CSRFTOKEN=token,
         )
 
     def test_caption_requires_the_owner_and_csrf(self):
@@ -64,7 +67,12 @@ class PhotoCaptionTests(TestCase):
         self.assertEqual(response.json(), {"caption": text})
         before["results"][0]["caption"] = text
         self.assertEqual(self.api.get(gallery_url).json(), before)
-        self.assertEqual(self.save_caption("", token).json(), {"caption": ""})
+        self.assertEqual(self.save_caption("", token, previous=text).json(), {"caption": ""})
+        self.assertEqual(self.save_caption("Late", token, previous=text).status_code, 409)
+        unversioned = self.api.patch(
+            self.url, {"caption": "Late"}, format="json", HTTP_X_CSRFTOKEN=token
+        )
+        self.assertEqual(unversioned.status_code, 400)
         self.photo.refresh_from_db()
         self.assertEqual(self.photo.caption, "")
 
@@ -99,7 +107,8 @@ class PhotoCaptionTests(TestCase):
                 photo = Photo.objects.get(caption="Imported caption")
                 Photo.objects.filter(pk=photo.pk).update(state=Photo.State.APPROVED, visit=self.visit)
                 url = f"/api/v1/photos/{photo.id}/caption/"
-                self.assertEqual(self.save_caption("Owner caption", token, url).status_code, 200)
+                response = self.save_caption("Owner caption", token, url, previous="Imported caption")
+                self.assertEqual(response.status_code, 200)
                 call_command("import_photos", str(source), **options)
 
         photo.refresh_from_db()

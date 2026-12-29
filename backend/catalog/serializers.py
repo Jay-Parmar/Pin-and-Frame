@@ -1,15 +1,33 @@
+from collections.abc import Mapping
 from math import isfinite
 
 from django.urls import reverse
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 
 from catalog.models import Photo, Place, Trip, Visit
 
 
-class TripSerializer(serializers.ModelSerializer):
+class StaleEdit(APIException):
+    status_code = 409
+    default_detail = "This record changed. Reload before saving your edits."
+
+
+class VersionedSerializer(serializers.ModelSerializer):
+    def to_internal_value(self, data):
+        # Check even on PATCH, where DRF normally skips missing fields.
+        if self.instance is not None and isinstance(data, Mapping):
+            if not data.get("version"):
+                raise serializers.ValidationError({"version": "Reload to get the current version."})
+            if data["version"] != self.instance.version:
+                raise StaleEdit()
+        return super().to_internal_value(data)
+
+
+class TripSerializer(VersionedSerializer):
     class Meta:
         model = Trip
-        fields = ["id", "title", "start_date", "end_date"]
+        fields = ["id", "title", "start_date", "end_date", "version"]
 
     def validate(self, attrs):
         if self.instance:
@@ -30,10 +48,22 @@ class TripSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PlaceSerializer(serializers.ModelSerializer):
+class TimelineSerializer(TripSerializer):
+    cover = serializers.SerializerMethodField()
+
+    class Meta(TripSerializer.Meta):
+        fields = [*TripSerializer.Meta.fields, "cover"]
+
+    def get_cover(self, trip):
+        if trip.cover_id:
+            return reverse("photo-media", args=[trip.cover_id, "thumbnail"])
+        return None
+
+
+class PlaceSerializer(VersionedSerializer):
     class Meta:
         model = Place
-        fields = ["id", "name", "latitude", "longitude"]
+        fields = ["id", "name", "latitude", "longitude", "version"]
 
     def validate(self, attrs):
         for field in ("latitude", "longitude"):
@@ -42,29 +72,40 @@ class PlaceSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class VisitSerializer(serializers.ModelSerializer):
+class VisitSerializer(VersionedSerializer):
+    new_place = serializers.DictField(write_only=True, required=False)
+
     class Meta:
         model = Visit
-        fields = ["id", "trip", "place", "visited_on", "position"]
+        fields = [
+            "id", "trip", "place", "new_place", "visited_on", "position", "version", "assignment_version",
+        ]
+        extra_kwargs = {"place": {"required": False}}
         validators = []
 
+    def validate_new_place(self, value):
+        # A new place needs all its fields even on a partial visit update.
+        place = PlaceSerializer(data=value)
+        place.is_valid(raise_exception=True)
+        return place.validated_data
+
     def validate(self, attrs):
+        if "new_place" in attrs and "place" in attrs:
+            raise serializers.ValidationError("Choose a saved place or add a new one.")
+        if not self.partial and "new_place" not in attrs and "place" not in attrs:
+            raise serializers.ValidationError({"place": "Choose or add a place."})
+
         if self.instance:
-            source_trip_id = self.instance.trip_id
-            trip_id = attrs["trip"].pk if "trip" in attrs else source_trip_id
+            trip_id = self.instance.trip_id
+            if "trip" in attrs and attrs["trip"].pk != trip_id:
+                raise serializers.ValidationError({"trip": "A stop must stay on its original trip."})
             day = attrs.get("visited_on", self.instance.visited_on)
             position = attrs.get("position", self.instance.position)
         else:
-            trip_id = source_trip_id = attrs["trip"].pk
+            trip_id = attrs["trip"].pk
             day, position = attrs["visited_on"], attrs["position"]
 
-        trips = {
-            trip.pk: trip
-            for trip in Trip.objects.filter(pk__in={source_trip_id, trip_id})
-            .order_by("pk")
-            .select_for_update()
-        }
-        trip = trips.get(trip_id)
+        trip = Trip.objects.select_for_update().filter(pk=trip_id).first()
         if trip is None:
             raise serializers.ValidationError({"trip": "Choose an existing trip."})
 
@@ -81,12 +122,17 @@ class VisitSerializer(serializers.ModelSerializer):
             )
         return attrs
 
+    def save(self, **kwargs):
+        if "new_place" in self.validated_data:
+            kwargs["place"] = Place.objects.create(**self.validated_data.pop("new_place"))
+        return super().save(**kwargs)
+
 
 class VisitDetailSerializer(VisitSerializer):
     place = PlaceSerializer(read_only=True)
 
     class Meta(VisitSerializer.Meta):
-        fields = ["id", "place", "visited_on", "position"]
+        fields = ["id", "place", "visited_on", "position", "version", "assignment_version"]
 
 
 class TripDetailSerializer(TripSerializer):
@@ -99,6 +145,8 @@ class TripDetailSerializer(TripSerializer):
 class ReorderStopsSerializer(serializers.Serializer):
     earlier = serializers.UUIDField()
     later = serializers.UUIDField()
+    earlier_position = serializers.IntegerField(min_value=1)
+    later_position = serializers.IntegerField(min_value=1)
 
     def validate(self, attrs):
         if attrs["earlier"] == attrs["later"]:
@@ -139,6 +187,10 @@ class MapFilters(serializers.Serializer):
 
 class GalleryFilters(MapFilters):
     visit = serializers.UUIDField(required=False)
+
+
+class VisitFilters(MapFilters):
+    place = serializers.UUIDField(required=False)
 
 
 class MapPlaceSerializer(serializers.Serializer):

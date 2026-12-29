@@ -17,6 +17,11 @@
 .map-year-filter .year-select { min-height: 2.45rem; width: auto; min-width: 8.5rem; padding-inline: 2rem .6rem; font-size: .9rem; }
 .map-panel .map-frame { min-height: clamp(24rem, 46vh, 34rem); border-radius: 0; }
 .map-loading { display: grid; place-items: center; }
+.map-preference { display: flex; align-items: center; gap: .2rem 1rem; flex-wrap: wrap; }
+.map-panel .map-preference { padding: .45rem 1rem; }
+.map-preference .check { min-height: 2.2rem; color: var(--pine); cursor: pointer; }
+.map-preference p { flex: 1 1 13rem; font-size: .82rem; line-height: 1.4; }
+.map-fallback { padding: 2rem 1rem; text-align: center; background: var(--paper); }
 .map-footer, .place-directory { padding: .8rem 1.25rem 1rem; border-top: 1px solid var(--border); }
 .place-directory { display: grid; gap: .7rem; }
 .place-directory-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }

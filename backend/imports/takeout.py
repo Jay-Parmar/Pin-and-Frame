@@ -4,11 +4,11 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from .sources import PHOTO_EXTENSIONS, SourceImage, contained_file, coordinates, unix_timestamp
+from .sources import PHOTO_EXTENSIONS, SourceImage, contained_file, coordinates, skipped_video, unix_timestamp
 
 
 SIDECAR_NAME = re.compile(r"(?P<image>.+?)\.supplemental-[^.()]+(?P<copy>\(\d+\))?\.json$", re.I)
-NUMBERED_PHOTO = re.compile(r"\(\d+\)\.[^.]+$")
+NUMBERED_PHOTO = re.compile(r"\(\d+\)(?=\.[^.]+$)")
 MAX_SIDECAR_BYTES = 2 * 1024 * 1024
 
 
@@ -84,7 +84,10 @@ def matching_sidecar(path, root, photo_counts, album_counts, filenames, titles):
         groups.extend((exact, titled))
     for matches in groups:
         if len(matches) == 1:
-            return matches[0].metadata, ""
+            metadata = matches[0].metadata
+            if metadata["title"].casefold() not in {name, NUMBERED_PHOTO.sub("", name)}:
+                return {}, "The Takeout title and filename disagree. Check the photo metadata."
+            return metadata, ""
         if len(matches) > 1:
             break
     if exact or titled:
@@ -110,6 +113,8 @@ def takeout_items(root):
             photos.append(path)
         elif path.suffix.lower() == ".json":
             sidecars.append(path)
+        elif video := skipped_video(root, path):
+            yield video
     photo_counts = Counter(path.name.casefold() for path in photos)
     album_counts = Counter((album_path(path, root), path.name.casefold()) for path in photos)
     filenames, titles = sidecar_index(sidecars, root, photo_counts)

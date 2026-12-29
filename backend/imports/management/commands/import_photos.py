@@ -2,6 +2,7 @@ from datetime import date
 from pathlib import Path
 from uuid import UUID
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from catalog.models import Trip
@@ -28,8 +29,12 @@ class Command(BaseCommand):
         parser.add_argument("--trip", required=True, type=UUID)
         parser.add_argument("--from-date", type=date.fromisoformat)
         parser.add_argument("--to-date", type=date.fromisoformat)
+        parser.add_argument(
+            "--repair-media", action="store_true",
+            help="Check reused WebP copies and regenerate damaged or incorrectly sized copies.",
+        )
 
-    def handle(self, path, source, trip, from_date, to_date, **options):
+    def handle(self, path, source, trip, from_date, to_date, repair_media, **options):
         if from_date and to_date and from_date > to_date:
             raise CommandError("The start date must be on or before the end date.")
         try:
@@ -39,12 +44,17 @@ class Command(BaseCommand):
         instagram_zip = source == ImportRun.Source.INSTAGRAM and root.is_file() and root.suffix.lower() == ".zip"
         if not root.is_dir() and not instagram_zip:
             raise CommandError("Choose an extracted source folder or an Instagram ZIP.")
+        media = Path(settings.MEDIA_ROOT).resolve()
+        if root.is_relative_to(media) or media.is_relative_to(root):
+            raise CommandError("Choose a source separate from the generated photo folder.")
         try:
             target_trip = Trip.objects.get(pk=trip)
         except Trip.DoesNotExist:
             raise CommandError("The trip does not exist.") from None
         try:
-            run, counts = import_photos(source, target_trip, SOURCES[source](root), from_date, to_date)
+            run, counts = import_photos(
+                source, target_trip, SOURCES[source](root), from_date, to_date, repair_media=repair_media
+            )
         except SourceError as error:
             raise CommandError(str(error)) from None
         totals = ", ".join(f"{counts[result]} {result}" for result in ImportItem.Result.values)

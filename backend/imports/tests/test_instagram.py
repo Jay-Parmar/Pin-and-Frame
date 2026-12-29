@@ -92,6 +92,26 @@ class InstagramTests(TestCase):
         with item.open_file() as file:
             self.assertEqual(file.read(), b"sample")
 
+    def test_malformed_post_keeps_valid_posts_and_rejects_boolean_metadata(self):
+        (self.root / "sample.jpg").touch()
+        media = {
+            "uri": "sample.jpg",
+            "creation_timestamp": False,
+            "media_metadata": {
+                "photo_metadata": {"exif_data": [{"latitude": True, "longitude": 4}]},
+            },
+        }
+        posts = [{"media": "invalid"}, {"media": [media]}]
+        (self.root / "posts.json").write_text(json.dumps(posts), encoding="utf-8")
+
+        broken, photo = instagram_items(self.root)
+        self.assertIsNone(broken.open_file)
+        self.assertIn("media list", broken.issue)
+        self.assertIsNotNone(photo.open_file)
+        self.assertIsNone(photo.published_at)
+        self.assertIsNone(photo.latitude)
+        self.assertIsNone(photo.longitude)
+
     def test_reports_missing_posts_manifest(self):
         with self.assertRaisesRegex(SourceError, "No Instagram posts JSON"):
             list(instagram_items(self.root))

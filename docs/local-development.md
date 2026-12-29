@@ -2,6 +2,14 @@
 
 Use Python 3.13, PostgreSQL 17, and Node.js 24 LTS. Start PostgreSQL on `127.0.0.1:5432`.
 
+## Open the journal
+
+After the first setup below, run `.\Start-PinFrame.ps1` from the repository root and open [Pin & Frame](http://127.0.0.1:8000/). The script builds the frontend if it is missing or a source or configuration file is newer than the built page. It then checks the database and starts one loopback server. Stop it with Ctrl+C. Choose another port with `-Port 8100`.
+
+Before upgrading, save drafts and back up the journal. Run `.\Start-PinFrame.ps1 -Migrate -Rebuild` once to apply pending migrations and force a fresh build even if file timestamps were preserved. Reload any open journal tabs so the editor sends the current version of each record. Without `-Migrate`, startup stops if there are pending migrations.
+
+The launcher asks for the database password if `POSTGRES_PASSWORD` is unset. Without `PINFRAME_SECRET_KEY` it generates a temporary key, so you will need to sign in again on the next launch. It writes neither value to disk. Set the environment variables in any separate shell used for imports and status checks.
+
 ## Database
 
 Connect as your local PostgreSQL administrator with `psql -h 127.0.0.1 -U postgres`. Run the following and choose a password when prompted.
@@ -24,18 +32,18 @@ $env:POSTGRES_PASSWORD = [System.Net.NetworkCredential]::new('', $databasePasswo
 $env:PINFRAME_SECRET_KEY = .\.venv\Scripts\python -c 'import secrets; print(secrets.token_urlsafe(48))'
 .\.venv\Scripts\python backend\manage.py migrate
 .\.venv\Scripts\python backend\manage.py createsuperuser
-.\.venv\Scripts\python backend\manage.py runserver 127.0.0.1:8000
+npm.cmd --prefix frontend ci
+.\Start-PinFrame.ps1
 ```
 
 Use the Django superuser credentials in the app. Reuse the Django secret between runs to keep existing sessions. Set `POSTGRES_PORT` if your local port differs. The media directory defaults to `.pin-and-frame/media` under your user folder. You can set `PINFRAME_MEDIA_ROOT` to another folder outside the checkout.
 
-## React
+## Develop with live reload
 
-Open a second PowerShell window at the repository root.
+Stop the launcher. Start `.\.venv\Scripts\python backend\manage.py runserver 127.0.0.1:8000` in the configured environment. Open a second PowerShell window at the repository root.
 
 ```powershell
 cd frontend
-npm.cmd ci
 npm.cmd run dev
 ```
 
@@ -45,13 +53,41 @@ Open `http://127.0.0.1:5173`.
 
 1. Create a trip under **Trips**. You can add stops now or during review.
 2. Open **Import photos for this trip** and select a source. Copy the command into a PowerShell window at the repository root with the same Django and PostgreSQL environment values. Replace the sample path with your actual folder or Instagram ZIP.
-3. Open **Imports**, choose the batch, and assign pending photos to stops. Check timestamps and GPS suggestions before accepting a match. Open **Archive** to see the approved photos by trip, visit, or place.
+3. Open **Imports** or use the review count on **Archive**. Choose a suggested group or individual photos, check the thumbnails, date and stop, then choose **Apply to selection**. Suggestions only select photos. An update from another tab may require you to refresh the batch and check the choices again.
 
-Set an optional date window before copying the command. **Use trip dates** fills both dates, and either bound can be left blank. The command adds `--from-date YYYY-MM-DD` and `--to-date YYYY-MM-DD` for the bounds you chose. Instagram filters on the publication date in UTC. Leave both dates blank to include posts shared after the trip. Phone and Takeout imports use the available capture date. Photos with unknown dates remain available for review. Exact duplicates reuse the existing photo, and videos appear in the skipped count.
+Keep the source separate from the generated media folder. Set an optional date window before copying the command. **Use trip dates** fills both dates, and either bound can be left blank. The command adds `--from-date YYYY-MM-DD` and `--to-date YYYY-MM-DD` for the bounds you chose. Instagram filters on the publication date in UTC. Leave both dates blank to include posts shared after the trip. Phone and Takeout imports use the available capture date. Photos with unknown dates remain available for review. Exact duplicates reuse the existing photo, and videos appear in the skipped count.
+
+## Browse and edit
+
+In **Archive**, select a place to browse its visits or switch to **Photos**. Press Ctrl+K to search approved photos by trip, place and caption. Search terms and filters appear in the local URL and browser history. Clear filters to search the full archive. Year filters use the visit date.
+
+Open a photo to mark it as a favorite, edit its caption or return to its stop. Use the arrow keys or swipe between photos, including across pages. Press Escape to close the preview. Changes stay in the catalog and survive exact reimports. The source files are unchanged.
+
+If a caption or favorite change removes a photo from the active filter, the preview stays open. You can undo the edit there or move to the next matching photo. Clear **Show map** to stop loading external map tiles and use the place list and coordinate fields instead.
+
+When a save conflicts with changes from another tab, copy any text you want to keep before reloading. Check the updated record before editing it again. For a review conflict, refresh the batch and recheck the selected photos and destination.
+
+For direct API clients, use the values returned when you opened the editor. A stale edit can return HTTP 409. Missing required fields return HTTP 400.
+
+| Action | Fields to send with the change |
+| --- | --- |
+| Edit a trip, place or visit | Its `version` |
+| Swap stops | `earlier_position` and `later_position` |
+| Edit a caption | `previous_caption`, including an empty string for a blank caption |
+| Review photos | `run` and `review_tokens` keyed by selected photo ID. For approval, also send the visit's `assignment_version` as `visit_version`. |
+
+Use the [read-only status command](journal-status.md) to check import progress without opening a browser.
 
 ## Verify and restore
 
-Run `.\.venv\Scripts\python backend\manage.py test config catalog imports` from the root with a local PostgreSQL test role that can create a database. From `frontend`, run `npm.cmd run build` for the TypeScript and production build checks.
+Use a local PostgreSQL test role that can create a database. From the repository root, name the Django apps explicitly to ensure test discovery.
+
+```powershell
+.\.venv\Scripts\python backend\manage.py test catalog imports config
+npm.cmd --prefix frontend run build
+```
+
+The [optional Edge test](browser-tests.md) checks the complete workflow using temporary photos and a test database.
 
 Pause imports and edits before backing up. Save a PostgreSQL dump and copy the media directory into the same backup. Keep your source files in your existing backup.
 
@@ -72,4 +108,10 @@ Set `POSTGRES_DB` to `pinframe_restore` and `PINFRAME_MEDIA_ROOT` to the copied 
 .\.venv\Scripts\python backend\manage.py check_media
 ```
 
-The check lists any copies that need attention by photo ID and variant. Once it passes, start Django and open a photo from a restored trip.
+The check lists issues by photo ID and variant. It checks readability and expected dimensions. A different, valid WebP with the same dimensions can still pass. Once the check passes, start Django and open a photo from a restored trip.
+
+### Repair photo copies
+
+1. Confirm the database and media folder point to the journal you intend to repair. Back them up together first.
+2. In **Trips**, open **Import photos for this trip** and select **Check and repair existing photo copies**. Alternatively, add `--repair-media` to your original import command. Use the same unmodified originals. Choose the source and dates carefully because this is a regular import and can bring new photos into review.
+3. Run the command, then run `check_media` again. A matching original restores missing copies during any import. Repair mode also replaces unreadable or incorrectly sized copies. It preserves healthy copies, captions, favorites and assignments. If issues remain, check the date window, original files and storage paths before trying again.

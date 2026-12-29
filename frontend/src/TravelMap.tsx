@@ -14,7 +14,7 @@ const worldCenter: [number, number] = [0, 24]
 const markerDistance = 46
 const stopOrderId = 'pinframe-stop-order'
 
-interface MapPoint extends Place {
+interface MapPoint extends Omit<Place, 'version'> {
   photo_count?: number
 }
 
@@ -24,7 +24,7 @@ interface MarkerGroup {
   y: number
 }
 
-interface TravelMapProps {
+export interface TravelMapProps {
   points: MapPoint[]
   stops?: readonly { place: Coordinates }[]
   selected?: string | null
@@ -132,7 +132,12 @@ function focusPoints(map: MapLibre, points: MapPoint[]) {
     const [lng, lat] = position(point)
     bounds.extend([lng < start ? lng + 360 : lng, lat])
   }
-  map.fitBounds(bounds, { padding: 46, maxZoom: 13, duration: 0 })
+  // Leave space for the fit button, zoom controls and attribution.
+  map.fitBounds(bounds, {
+    padding: { top: 84, right: 82, bottom: 58, left: 40 },
+    maxZoom: 13,
+    duration: 0,
+  })
 }
 
 function groupMarkers(map: MapLibre, points: MapPoint[], picking: boolean) {

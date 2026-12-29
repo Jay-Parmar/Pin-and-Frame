@@ -2,7 +2,7 @@ from datetime import date
 
 from django.core.exceptions import SuspiciousFileOperation
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, OuterRef, Prefetch, Q
 from django.db.models.deletion import ProtectedError
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -20,8 +20,10 @@ from catalog.serializers import (
     PhotoSerializer,
     PlaceSerializer,
     ReorderStopsSerializer,
+    TimelineSerializer,
     TripDetailSerializer,
     TripSerializer,
+    VisitFilters,
     VisitSerializer,
 )
 
@@ -40,6 +42,16 @@ def scoped_visits(filters):
 class CatalogViewSet(viewsets.ModelViewSet):
     lookup_value_converter = "uuid"
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in {"update", "partial_update"}:
+            return queryset.select_for_update()
+        return queryset
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
     def destroy(self, request, *args, **kwargs):
         try:
             return super().destroy(request, *args, **kwargs)
@@ -54,14 +66,19 @@ class TripViewSet(CatalogViewSet):
     serializer_class = TripSerializer
     queryset = Trip.objects.all()
 
+    def show_covers(self):
+        return self.action == "list" and self.request.query_params.get("covers") == "1"
+
     def get_serializer_class(self):
+        if self.show_covers():
+            return TimelineSerializer
         if self.action == "retrieve":
             return TripDetailSerializer
         return super().get_serializer_class()
 
     def get_queryset(self):
         trips = super().get_queryset()
-        if self.action in {"update", "partial_update", "reorder_stops"}:
+        if self.action == "reorder_stops":
             return trips.select_for_update()
         if self.action == "retrieve":
             return trips.prefetch_related(
@@ -71,15 +88,18 @@ class TripViewSet(CatalogViewSet):
             filters = MapFilters(data=self.request.query_params)
             filters.is_valid(raise_exception=True)
             year = filters.validated_data.get("year")
+            if self.show_covers():
+                covers = Photo.objects.filter(
+                    visit__trip_id=OuterRef("pk"), state=Photo.State.APPROVED
+                )
+                if year:
+                    covers = covers.filter(visit__visited_on__year=year)
+                trips = trips.annotate(cover_id=covers.values("pk")[:1])
             if year:
                 trips = trips.filter(
                     start_date__lte=date(year, 12, 31), end_date__gte=date(year, 1, 1)
                 )
         return trips
-
-    @transaction.atomic
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
     @action(
         detail=True,
@@ -91,12 +111,12 @@ class TripViewSet(CatalogViewSet):
     def reorder_stops(self, request, pk):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        stop_ids = serializer.validated_data
+        values = serializer.validated_data
 
         # Match visit edits by locking the stops before the trip.
         stops = {
             stop.pk: stop
-            for stop in Visit.objects.filter(trip_id=pk, pk__in=stop_ids.values())
+            for stop in Visit.objects.filter(trip_id=pk, pk__in=[values["earlier"], values["later"]])
             .order_by("pk")
             .select_for_update()
         }
@@ -104,11 +124,15 @@ class TripViewSet(CatalogViewSet):
         if len(stops) != 2:
             raise NotFound("Both stops must belong to this trip.")
 
-        earlier = stops[stop_ids["earlier"]]
-        later = stops[stop_ids["later"]]
+        earlier = stops[values["earlier"]]
+        later = stops[values["later"]]
         positions = list(trip.visits.order_by("position").values_list("position", flat=True))
         following_index = positions.index(earlier.position) + 1
-        if positions[following_index : following_index + 1] != [later.position]:
+        if (
+            positions[following_index : following_index + 1] != [later.position]
+            or values["earlier_position"] != earlier.position
+            or values["later_position"] != later.position
+        ):
             return Response(
                 {"detail": "The stop order changed. Try the move again."},
                 status=status.HTTP_409_CONFLICT,
@@ -162,21 +186,24 @@ class PlaceViewSet(CatalogViewSet):
 
 class VisitViewSet(CatalogViewSet):
     serializer_class = VisitSerializer
-    queryset = Visit.objects.select_related("trip", "place")
+    queryset = Visit.objects.all()
 
     def get_queryset(self):
         visits = super().get_queryset()
-        if self.action in {"update", "partial_update"}:
-            return visits.select_for_update(of=("self",))
+        if self.action == "list":
+            filters = VisitFilters(data=self.request.query_params)
+            filters.is_valid(raise_exception=True)
+            values = filters.validated_data
+            visits = scoped_visits(values)
+            if "place" in values:
+                visits = visits.filter(place_id=values["place"]).order_by("-visited_on", "position", "pk")
+        if self.action in {"list", "retrieve"}:
+            return visits.select_related("place")
         return visits
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         return super().create(request, *args, **kwargs)
-
-    @transaction.atomic
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 @api_view(["GET"])

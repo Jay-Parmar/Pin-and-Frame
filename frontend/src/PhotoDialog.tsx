@@ -1,164 +1,98 @@
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
-import { messageFor } from './api'
 import { photoDate } from './catalog'
 import type { Photo } from './catalog'
 
 interface PhotoDialogProps {
-  photo: Photo
+  photo: Omit<Photo, 'state'>
   onClose: () => void
-  onSaveCaption?: (caption: string, signal: AbortSignal) => Promise<void>
-  position?: { current: number; total: number }
   previous?: () => void
   next?: () => void
-  loading?: boolean
-  navigationError?: string
+  position?: string
+  editing?: boolean
+  children?: React.ReactNode
 }
 
-const captionLimit = 2_200
-
-export function PhotoDialog({
-  photo, onClose, onSaveCaption, position, previous, next, loading, navigationError,
-}: PhotoDialogProps) {
+export function PhotoDialog({ photo, onClose, previous, next, position, editing, children }: PhotoDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const editButton = useRef<HTMLButtonElement>(null)
-  const captionInput = useRef<HTMLTextAreaElement>(null)
-  const restoreEditFocus = useRef(false)
-  const saveRequest = useRef<AbortController | null>(null)
-  const [draft, setDraft] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [savedPhoto, setSavedPhoto] = useState<string | null>(null)
-  const editing = draft !== null
-  const captionLength = Array.from(draft?.trim() ?? '').length
-  const tooLong = captionLength > captionLimit
-  const navigationLocked = Boolean(loading || editing)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const swipe = useRef<{ x: number; y: number } | null>(null)
+  const [missing, setMissing] = useState('')
 
   useEffect(() => {
     const element = dialog.current
     if (!element) return
     const trigger = document.activeElement
     element.showModal()
+    closeButton.current?.focus()
     return () => {
       element.close()
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
     }
   }, [])
 
-  useEffect(() => () => saveRequest.current?.abort(), [])
-
   useEffect(() => {
-    if (editing) captionInput.current?.focus()
-    else if (restoreEditFocus.current) {
-      restoreEditFocus.current = false
-      editButton.current?.focus()
+    // Page changes and saves can remove the currently focused control.
+    if (dialog.current?.open && document.activeElement === document.body) {
+      closeButton.current?.focus({ preventScroll: true })
     }
-  }, [editing])
-
-  function closeEditor() {
-    restoreEditFocus.current = true
-    setDraft(null)
-    setSaveError('')
-  }
-
-  async function saveCaption(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!onSaveCaption || draft === null || tooLong || saveRequest.current) return
-    const controller = new AbortController()
-    saveRequest.current = controller
-    setSaving(true)
-    setSaveError('')
-    try {
-      await onSaveCaption(draft, controller.signal)
-      if (controller.signal.aborted) return
-      setSavedPhoto(photo.id)
-      closeEditor()
-    } catch (error) {
-      if (!controller.signal.aborted) setSaveError(`Could not save caption. ${messageFor(error)}`)
-    } finally {
-      if (!controller.signal.aborted) {
-        saveRequest.current = null
-        setSaving(false)
-      }
-    }
-  }
+  })
 
   return (
     <dialog
       ref={dialog}
       className="photo-dialog"
       aria-label="Photo preview"
-      onCancel={(event) => {
-        event.preventDefault()
-        if (saving) return
-        if (editing) closeEditor()
-        else onClose()
-      }}
-      onClick={(event) => {
-        if (!editing && event.target === event.currentTarget) onClose()
-      }}
+      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onClick={(event) => { if (!editing && event.target === event.currentTarget) onClose() }}
       onKeyDown={(event) => {
-        if (editing || (!previous && !next) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
-        event.preventDefault()
-        if (loading) return
-        if (event.key === 'ArrowLeft') previous?.()
-        else next?.()
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          onClose()
+          return
+        }
+        if (event.target instanceof HTMLTextAreaElement || event.altKey || event.ctrlKey || event.metaKey) return
+        if (event.key === 'ArrowLeft' && previous) { event.preventDefault(); previous() }
+        if (event.key === 'ArrowRight' && next) { event.preventDefault(); next() }
       }}
     >
       <div className="dialog-content">
-        <div className="section-heading">
+        <div className="section-heading viewer-toolbar">
           <div className="photo-dialog-meta">
-            {position && <p className="photo-position" role="status">{position.current} of {position.total}</p>}
+            {position && <p className="photo-position" role="status">{position}</p>}
             <p className="muted">{photoDate(photo)}</p>
           </div>
-          <button className="button" onClick={editing ? undefined : onClose} aria-disabled={editing} autoFocus>Close</button>
-        </div>
-        <img src={photo.display_url} alt={photo.caption || 'Travel photo'} />
-        {editing ? (
-          <form className="caption-editor form-stack" onSubmit={saveCaption}>
-            <label>Caption
-              <textarea
-                ref={captionInput}
-                value={draft}
-                readOnly={saving}
-                onChange={(event) => {
-                  setDraft(event.target.value)
-                  setSaveError('')
-                }}
-                aria-describedby="caption-limit"
-                aria-invalid={tooLong}
-                rows={3}
-              />
-            </label>
-            <p className={tooLong ? 'error' : 'muted'} id="caption-limit">{captionLength.toLocaleString()} / {captionLimit.toLocaleString()} characters</p>
-            {saveError && <p className="error" role="alert">{saveError}</p>}
-            <div className="actions">
-              <button className="button primary" aria-disabled={saving || tooLong}>{saving ? 'Saving…' : 'Save caption'}</button>
-              <button type="button" className="button" onClick={saving ? undefined : closeEditor} aria-disabled={saving}>Cancel</button>
-            </div>
-          </form>
-        ) : (
-          <>
-            {photo.caption && <p className="photo-caption">{photo.caption}</p>}
-            {onSaveCaption && (
-              <div className="actions">
-                <button ref={editButton} className="button" disabled={loading} onClick={() => {
-                  setSavedPhoto(null)
-                  setDraft(photo.caption)
-                }}>{photo.caption ? 'Edit caption' : 'Add caption'}</button>
-                {savedPhoto === photo.id && <span className="muted" role="status">Caption saved.</span>}
-              </div>
+          <div className="actions">
+            {(previous || next) && (
+              <>
+                <button className="icon-button" aria-label="Previous photo" onClick={previous} disabled={!previous}><ChevronLeft /></button>
+                <button className="icon-button" aria-label="Next photo" onClick={next} disabled={!next}><ChevronRight /></button>
+              </>
             )}
-          </>
-        )}
-        {loading && <p className="muted" role="status">Loading photos…</p>}
-        {navigationError && <p className="error" role="alert">{navigationError}</p>}
-        {(previous || next) && (
-          <div className="section-heading">
-            <button className="button" onClick={navigationLocked ? undefined : previous} aria-disabled={navigationLocked || !previous}>Previous photo</button>
-            <button className="button" onClick={navigationLocked ? undefined : next} aria-disabled={navigationLocked || !next}>Next photo</button>
+            <button ref={closeButton} className="icon-button" aria-label="Close" onClick={onClose}><X /></button>
           </div>
-        )}
+        </div>
+        {missing === photo.id
+          ? <p className="photo-missing" role="alert">This photo copy is unavailable.<button className="button" onClick={() => setMissing('')}>Retry</button></p>
+          : <img key={photo.id} src={photo.display_url} alt={photo.caption || 'Travel photo'}
+              onError={() => setMissing(photo.id)}
+              onTouchStart={({ touches }) => {
+                swipe.current = touches.length === 1 ? { x: touches[0].clientX, y: touches[0].clientY } : null
+              }}
+              onTouchEnd={({ changedTouches }) => {
+                const start = swipe.current
+                swipe.current = null
+                if (!start) return
+                const dx = changedTouches[0].clientX - start.x
+                const dy = changedTouches[0].clientY - start.y
+                if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 2) {
+                  if (dx > 0) previous?.()
+                  else next?.()
+                }
+              }}
+            />}
+        {!editing && photo.caption && <p className="photo-caption">{photo.caption}</p>}
+        {children}
       </div>
     </dialog>
   )

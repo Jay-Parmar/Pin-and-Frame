@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import isfinite
@@ -6,6 +7,9 @@ from typing import BinaryIO, Callable
 
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+VIDEO_EXTENSIONS = {
+    ".3gp", ".3g2", ".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".webm", ".wmv",
+}
 
 
 class SourceError(ValueError):
@@ -15,7 +19,7 @@ class SourceError(ValueError):
 @dataclass(frozen=True)
 class SourceImage:
     name: str
-    open_file: Callable[[], BinaryIO] | None = None
+    open_file: Callable[[], AbstractContextManager[BinaryIO]] | None = None
     caption: str = ""
     captured_on: date | None = None
     captured_at: datetime | None = None
@@ -28,6 +32,8 @@ class SourceImage:
 
 
 def coordinates(latitude, longitude):
+    if isinstance(latitude, bool) or isinstance(longitude, bool):
+        return None, None
     try:
         latitude, longitude = float(latitude), float(longitude)
     except (ValueError, TypeError, OverflowError):
@@ -38,6 +44,8 @@ def coordinates(latitude, longitude):
 
 
 def unix_timestamp(value):
+    if isinstance(value, bool):
+        return None
     try:
         seconds = float(value)
         return datetime.fromtimestamp(seconds, tz=timezone.utc) if isfinite(seconds) else None
@@ -64,8 +72,17 @@ def contained_file(root, path):
     return None
 
 
+def skipped_video(root, path):
+    if path.suffix.lower() in VIDEO_EXTENSIONS and contained_file(root, path):
+        return SourceImage(path.name, issue="Video is not supported.", skipped=True)
+    return None
+
+
 def device_items(root):
     for path in root.rglob("*"):
+        if video := skipped_video(root, path):
+            yield video
+            continue
         if path.suffix.lower() not in PHOTO_EXTENSIONS:
             continue
         resolved = contained_file(root, path)
