@@ -37,7 +37,7 @@ class ReviewPhotoSerializer(PhotoSerializer):
 
 class ImportItemFilters(serializers.Serializer):
     media_type = serializers.ChoiceField(choices=["photo", "video"], required=False)
-    gps = serializers.ChoiceField(choices=["1"], required=False)
+    gps = serializers.ChoiceField(choices=["0", "1"], required=False)
 
 
 class ImportItemSerializer(serializers.ModelSerializer):

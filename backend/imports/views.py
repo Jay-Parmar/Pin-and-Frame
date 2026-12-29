@@ -1,5 +1,5 @@
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q, Window
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Window
 from django.db.models.functions import RowNumber
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
@@ -56,15 +56,25 @@ class ImportItemList(generics.ListAPIView):
             items = items.exclude(photo__video_key="")
         elif values.get("media_type") == "photo":
             items = items.filter(photo__video_key="")
-        if "gps" in values:
-            items = items.filter(latitude__isnull=False, longitude__isnull=False)
-
         status = self.request.query_params.get("status", "all")
+        unique = status in Photo.State.values and self.request.query_params.get("unique") == "1"
+        if values.get("gps") == "1":
+            items = items.filter(latitude__isnull=False, longitude__isnull=False)
+        elif values.get("gps") == "0":
+            if unique:
+                # A second copy may carry coordinates even if the first one does not.
+                located = self.run.items.filter(
+                    photo_id=OuterRef("photo_id"), latitude__isnull=False, longitude__isnull=False,
+                )
+                items = items.filter(~Exists(located))
+            else:
+                items = items.filter(Q(latitude__isnull=True) | Q(longitude__isnull=True))
+
         if status == "all":
             return items
         if status in Photo.State.values:
             items = items.filter(photo__state=status)
-            if self.request.query_params.get("unique") != "1":
+            if not unique:
                 return items
             items = items.alias(
                 occurrence=Window(
