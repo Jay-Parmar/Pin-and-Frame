@@ -1,14 +1,16 @@
-import { ArrowDown, ArrowUp, CalendarDays, Camera, Copy, MapPin, Plus } from 'lucide-react'
+import {
+  ArrowDown, ArrowUp, ArrowUpRight, CalendarDays, Camera, Check, ChevronDown, ChevronRight,
+  Copy, ListFilter, MapPin, Pencil, Plus, Route, Search, Upload, Video, X,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, messageFor } from './api'
 import { formatDate, tripDates } from './catalog'
-import type { Place, Trip, TripDetail } from './catalog'
+import type { Place, TimelineTrip, Trip, TripDetail } from './catalog'
 import { useUnsavedChanges } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { useApi, useList } from './useData'
 import { VisitEditor } from './VisitEditor'
-import './workflow.css'
 import './trips.css'
 
 function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
@@ -27,9 +29,16 @@ function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
   const dirty = title !== (trip?.title ?? '') || start !== (trip?.start_date ?? '') || end !== (trip?.end_date ?? '')
   useUnsavedChanges(dirty || busy, onDirtyChange)
   const dates = current?.visits.map((visit) => visit.visited_on).sort() ?? []
+  const name = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (trip) name.current?.focus()
+  }, [trip])
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
+    const form = event.currentTarget
     setError('')
     setBusy(true)
     try {
@@ -37,7 +46,7 @@ function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
         method: trip ? 'PATCH' : 'POST',
         body: { title: title.trim(), start_date: start, end_date: end, version: trip?.version },
       })
-      onSave(saved)
+      if (form.isConnected) onSave(saved)
     } catch (error) {
       setError(messageFor(error))
     } finally {
@@ -46,8 +55,8 @@ function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
   }
 
   return (
-    <form className="form-stack" onSubmit={save}>
-      <label>Trip name<input name="title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} disabled={busy} required /></label>
+    <form className="form-stack trip-form" onSubmit={save}>
+      <label>Trip name<input ref={name} name="title" placeholder="e.g. A weekend in Kyoto" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} disabled={busy} required /></label>
       <div className="form-row">
         <label>Start date<input name="start_date" type="date" value={start} max={dates[0]} disabled={busy} required onChange={(event) => {
           setStart(event.target.value)
@@ -55,10 +64,12 @@ function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
         }} /></label>
         <label>End date<input name="end_date" type="date" min={dates.at(-1) ?? start} value={end} onChange={(event) => setEnd(event.target.value)} disabled={busy} required /></label>
       </div>
-      {dates.length > 0 && <p className="muted">Include all stops from {formatDate(dates[0])} to {formatDate(dates[dates.length - 1])}.</p>}
+      {dates.length > 0 && <p className="muted">Keep your stops within the trip dates ({formatDate(dates[0])}{dates[0] !== dates.at(-1) && ` to ${formatDate(dates[dates.length - 1])}`}).</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
-        <button className="button primary" disabled={busy || !title.trim()}>{busy ? 'Saving…' : trip ? 'Save trip' : 'Create trip'}</button>
+        <button className="button primary" disabled={busy || !title.trim()}>
+          <Check size={16} aria-hidden="true" />{busy ? 'Saving…' : trip ? 'Save trip' : 'Create trip'}
+        </button>
         {onCancel && <button type="button" className="button quiet" disabled={busy} onClick={() => {
           if (!dirty || window.confirm('Discard changes to this trip?')) onCancel()
         }}>Cancel</button>}
@@ -121,22 +132,22 @@ function ImportInstructions({ trip }: { trip: Trip }) {
   }
 
   return (
-    <details className="trip-import workflow-disclosure">
-      <summary>Import photos for this trip</summary>
+    <details className="itinerary-import">
+      <summary><Upload size={16} aria-hidden="true" />Import photos for this trip<ChevronDown size={17} aria-hidden="true" /></summary>
       <form className="form-stack" onSubmit={copyCommand}>
-        <label>Photo source
-          <select value={source} onChange={(event) => {
-            setSource(event.target.value as ImportSource)
-            setIncludeVideos(false)
-            setStatus('')
-          }}>
-            <option value="instagram">Instagram export</option>
-            <option value="device">Phone photos</option>
-            <option value="takeout">Google Takeout</option>
-          </select>
-        </label>
-        {source === 'instagram' && (
-          <div className="instagram-options">
+        <div className="form-row">
+          <label>Photo source
+            <select value={source} onChange={(event) => {
+              setSource(event.target.value as ImportSource)
+              setIncludeVideos(false)
+              setStatus('')
+            }}>
+              <option value="instagram">Instagram export</option>
+              <option value="device">Phone photos</option>
+              <option value="takeout">Google Takeout</option>
+            </select>
+          </label>
+          {source === 'instagram' && (
             <label className="check">
               <input type="checkbox" checked={includeVideos} aria-describedby="instagram-video-help" onChange={(event) => {
                 setIncludeVideos(event.target.checked)
@@ -144,18 +155,20 @@ function ImportInstructions({ trip }: { trip: Trip }) {
               }} />
               Include videos
             </label>
-            <p className="muted" id="instagram-video-help">
-              Photos from posts and stories are included by default. Importing MP4 videos from posts, stories and reels requires FFmpeg and disk space for local copies.
-            </p>
-          </div>
+          )}
+        </div>
+        {source === 'instagram' && (
+          <p className="muted" id="instagram-video-help">
+            Imports photos from posts and stories. Videos from posts, stories and reels need FFmpeg and space for local copies.
+          </p>
         )}
-        <fieldset className="form-stack workflow-import-dates" aria-describedby="import-date-help">
+        <fieldset className="form-stack itinerary-dates" aria-describedby="import-date-help">
           <legend>Date window (optional)</legend>
           <p id="import-date-help" className="muted">
             {source === 'instagram'
-              ? 'Instagram uses the publication date in UTC. Leave both dates blank to include posts, stories and reels shared after the trip.'
-              : 'This source uses the available capture date. Leave both dates blank to include all dates.'}
-            {' '}Items missing that date stay in review.
+              ? 'Uses the publication date in UTC. Leave blank to include posts shared after the trip.'
+              : 'Uses the capture date. Leave blank for all dates.'}
+            {' '}Undated items stay in review.
           </p>
           <div className="form-row">
             <label>From date
@@ -181,8 +194,7 @@ function ImportInstructions({ trip }: { trip: Trip }) {
           </label>
           {repair && (
             <p className="muted">
-              This import also checks saved thumbnails and display copies against matching originals.
-              Damaged copies are rebuilt. Your captions, favorites and assignments stay unchanged.
+              Rebuilds damaged thumbnails and display copies from matching originals. Your edits stay unchanged.
             </p>
           )}
         </div>
@@ -198,57 +210,85 @@ function ImportInstructions({ trip }: { trip: Trip }) {
   )
 }
 
-function TripStops({ trip, onSave, dirty, onDirtyChange }: {
-  trip: TripDetail
-  onSave: () => void
-  dirty: boolean
+interface EditorProps {
+  onSave: (saved: Trip) => void
   onDirtyChange: (dirty: boolean) => void
-}) {
+}
+
+function TripCover({ cover }: { cover: string | null }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <span className="trip-cover" aria-hidden="true">
+      {cover && !failed
+        ? <img src={cover} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        : <Route size={19} />}
+    </span>
+  )
+}
+
+function Itinerary({ id, summary, dirty, onSave, onDirtyChange }: EditorProps & { id: string; summary?: TimelineTrip; dirty: boolean }) {
+  const detail = useApi<TripDetail>(`trips/${encodeURIComponent(id)}/`)
+  // Keep the editor mounted if a refresh after a shared place edit fails.
+  const [previous, setPrevious] = useState<TripDetail>()
+  useEffect(() => {
+    if (detail.data) setPrevious(detail.data)
+  }, [detail.data])
+  const trip = detail.data ?? previous
   const [editor, setEditor] = useState<string | null>(null)
-  const places = useList<Place>(editor ? 'places/' : null)
-  const [reordering, setReordering] = useState<TripDetail | null>(null)
+  const editingStop = editor && editor !== 'trip'
+  const places = useList<Place>(editingStop ? 'places/' : null)
+  const [refreshing, setRefreshing] = useState<TripDetail>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
-  const visit = trip.visits.find((stop) => stop.id === editor)
-  const busy = reordering === trip
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const busy = !!refreshing && refreshing === detail.data
 
   useEffect(() => {
-    if (!editor) return
-    heading.current?.focus({ preventScroll: true })
-    heading.current?.scrollIntoView({ block: 'nearest' })
-  }, [editor])
+    if (editor) {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollIntoView({ block: 'nearest' })
+    } else if (!busy && trigger.current) {
+      trigger.current.focus({ preventScroll: true })
+      trigger.current.scrollIntoView({ block: 'nearest' })
+      trigger.current = null
+    }
+  }, [editor, busy])
 
-  function startEdit(id: string) {
-    if (id === editor) return
-    if (dirty && !window.confirm('Discard changes to this stop?')) return
+  function startEdit(id: string, button: HTMLButtonElement) {
+    if (id === editor || busy) return
+    if (dirty && !window.confirm('Discard unsaved changes before switching editors?')) return
+    trigger.current = button
     setNotice('')
     setError('')
     setEditor(id)
   }
 
+  function refresh() {
+    setRefreshing(trip)
+    detail.reload()
+  }
+
   function savePlace() {
     places.reload()
-    onSave()
+    detail.reload()
   }
 
   function saveStop() {
-    onSave()
-    setNotice(visit ? 'Stop updated.' : 'Stop added.')
+    refresh()
+    setNotice(editor === 'new' ? 'Stop added.' : 'Stop updated.')
     setEditor(null)
   }
 
-  async function moveStop(index: number, direction: 'earlier' | 'later') {
-    const movingEarlier = direction === 'earlier'
-    const neighbor = trip.visits[index + (movingEarlier ? -1 : 1)]
-    if (busy || editor || !neighbor) return
-
+  async function moveStop(index: number, direction: -1 | 1) {
+    if (!trip || busy || editor) return
     const item = trip.visits[index]
-    const earlier = movingEarlier ? neighbor : item
-    const later = movingEarlier ? item : neighbor
+    const neighbor = trip.visits[index + direction]
+    if (!neighbor) return
+    const [earlier, later] = direction === -1 ? [neighbor, item] : [item, neighbor]
     setError('')
     setNotice('')
-    setReordering(trip)
+    setRefreshing(trip)
     try {
       await api<void>(`trips/${trip.id}/reorder-stops/`, {
         method: 'POST',
@@ -261,159 +301,256 @@ function TripStops({ trip, onSave, dirty, onDirtyChange }: {
     } catch (error) {
       setError(messageFor(error))
     }
-    onSave()
+    detail.reload()
   }
 
+  const visit = trip?.visits.find((stop) => stop.id === editor)
+  const videos = summary?.video_count ?? 0
+  const photos = (summary?.photo_count ?? 0) - videos
+  const stopForm = trip && editingStop && (
+    <div className="itinerary-editor form-stack">
+      <h3 ref={heading} tabIndex={-1}>{visit ? `Edit ${visit.place.name} stop` : 'Add a stop'}</h3>
+      {places.error && <p role="alert" className="error">{places.error}</p>}
+      <VisitEditor key={editor} trip={trip} places={places.data ?? []} visit={visit} onSave={saveStop}
+        onDirtyChange={onDirtyChange} onPlaceSaved={savePlace} onCancel={() => setEditor(null)} />
+    </div>
+  )
+
   return (
-    <section className="panel form-stack workflow-card">
-      <div className="section-heading">
-        <h2>Stops</h2>
-        <button className="button primary" disabled={busy || editor === 'new'} onClick={() => startEdit('new')}><Plus size={17} aria-hidden="true" />Add stop</button>
-      </div>
-      {busy && <p className="muted" role="status">Saving stop order…</p>}
-      {!busy && notice && <p role="status" className="success trip-status">{notice}</p>}
-      {error && <div className="actions"><p className="error" role="alert">{error}</p><button className="button" onClick={() => { setError(''); onSave() }}>Refresh trip</button></div>}
-      {editor && (
-        <div className="inline-editor form-stack workflow-stop-editor">
-          <h3 ref={heading} tabIndex={-1}>{visit ? `Edit ${visit.place.name} stop` : 'Add a stop'}</h3>
-          {places.error && <p role="alert" className="error">{places.error}</p>}
-          <VisitEditor key={editor} trip={trip} places={places.data ?? []} visit={visit} onSave={saveStop}
-            onDirtyChange={onDirtyChange} onPlaceSaved={savePlace} onCancel={() => setEditor(null)} />
+    <>
+      {detail.loading && <p role="status" className="muted">Loading trip…</p>}
+      {(detail.error || error) && (
+        <div className="actions itinerary-warning">
+          <p className="error" role="alert">{detail.error || error}</p>
+          <button className="button" onClick={() => { setError(''); refresh() }}>Refresh trip</button>
         </div>
       )}
-      {trip.visits.length > 0 ? (
-        <ol className="workflow-stops" role="list" aria-busy={busy}>
-          {trip.visits.map((item, index) => (
-            <li key={item.id} className="trip-stop" data-editing={editor === item.id} data-long-order={item.position > 999}>
-              <span className="workflow-stop-order" aria-label={`Stop ${item.position}`}>{item.position}</span>
-              <div className="workflow-stop-name">
-                <a className="trip-gallery-link" href={`?trip=${trip.id}&place=${item.place.id}&visit=${item.id}`} aria-label={`View photos at ${item.place.name}, stop ${item.position}`}>
-                  <strong>{item.place.name}</strong> <Camera size={14} aria-hidden="true" />
-                </a>
-                <p className="muted">{formatDate(item.visited_on)}</p>
-              </div>
-              <div className="workflow-stop-actions">
-                {trip.visits.length > 1 && <>
-                  <button className="icon-button" aria-disabled={!!editor || busy || index === 0} aria-label={`Move ${item.place.name} up`} onClick={() => moveStop(index, 'earlier')}>
-                    <ArrowUp size={17} aria-hidden="true" />
-                  </button>
-                  <button className="icon-button" aria-disabled={!!editor || busy || index === trip.visits.length - 1} aria-label={`Move ${item.place.name} down`} onClick={() => moveStop(index, 'later')}>
-                    <ArrowDown size={17} aria-hidden="true" />
-                  </button>
-                </>}
-                <button className="button quiet" disabled={busy || editor === item.id} onClick={() => startEdit(item.id)} aria-label={`Edit ${item.place.name} stop`}>Edit</button>
-              </div>
+      {trip && (
+        <>
+          <header className="itinerary-header">
+            {summary?.cover && <TripCover key={summary.cover} cover={summary.cover} />}
+            <h2>{trip.title}</h2>
+            <p className="itinerary-datespan">
+              <span><CalendarDays size={16} aria-hidden="true" />{tripDates(trip)}</span>
+              <span><MapPin size={16} aria-hidden="true" />{trip.visits.length} {trip.visits.length === 1 ? 'stop' : 'stops'}</span>
+              {photos > 0 && <span><Camera size={16} aria-hidden="true" />{photos} {photos === 1 ? 'photo' : 'photos'}</span>}
+              {videos > 0 && <span><Video size={16} aria-hidden="true" />{videos} {videos === 1 ? 'video' : 'videos'}</span>}
+            </p>
+            <div className="actions">
+              <a className="button" href={`?trip=${encodeURIComponent(trip.id)}`}>View in archive<ArrowUpRight size={16} aria-hidden="true" /></a>
+              <button className="button quiet" disabled={busy || editor === 'trip'} onClick={(event) => startEdit('trip', event.currentTarget)}>
+                <Pencil size={15} aria-hidden="true" />Edit trip details
+              </button>
+            </div>
+            {editor === 'trip' && (
+              <TripForm trip={trip} onDirtyChange={onDirtyChange} onCancel={() => setEditor(null)}
+                onSave={(saved) => { refresh(); setEditor(null); setNotice('Trip updated.'); onSave(saved) }} />
+            )}
+          </header>
+          <ImportInstructions trip={trip} />
+          <section className="itinerary-route" aria-label="Itinerary">
+            <div className="section-heading">
+              <h3><Route size={19} aria-hidden="true" />Stops</h3>
+              <button className="button primary" disabled={busy || editor === 'new'} onClick={(event) => startEdit('new', event.currentTarget)}>
+                <Plus size={17} aria-hidden="true" />Add stop
+              </button>
+            </div>
+            {busy && <p className="muted" role="status">Updating itinerary…</p>}
+            {!busy && notice && <p role="status" className="success">{notice}</p>}
+            {editor === 'new' && stopForm}
+            {trip.visits.length > 0 ? (
+              <ol className="itinerary-stops" role="list" aria-busy={busy}>
+                {trip.visits.map((item, index) => (
+                  <li key={item.id}>
+                    <div className="itinerary-stop" data-editing={editor === item.id}>
+                      <span className="itinerary-number" aria-label={`Stop ${item.position}`}>{item.position}</span>
+                      <div className="itinerary-name">
+                        <a href={`?trip=${trip.id}&place=${item.place.id}&visit=${item.id}`} aria-label={`View photos at ${item.place.name}, stop ${item.position}`}>
+                          <strong>{item.place.name}</strong> <Camera size={14} aria-hidden="true" />
+                        </a>
+                        <time dateTime={item.visited_on}>{formatDate(item.visited_on)}</time>
+                      </div>
+                      <div className="itinerary-tools">
+                        {trip.visits.length > 1 && <>
+                          <button className="icon-button" aria-disabled={!!editor || busy || index === 0} title="Move up"
+                            aria-label={`Move ${item.place.name} up`} onClick={() => moveStop(index, -1)}>
+                            <ArrowUp size={17} aria-hidden="true" />
+                          </button>
+                          <button className="icon-button" aria-disabled={!!editor || busy || index === trip.visits.length - 1} title="Move down"
+                            aria-label={`Move ${item.place.name} down`} onClick={() => moveStop(index, 1)}>
+                            <ArrowDown size={17} aria-hidden="true" />
+                          </button>
+                        </>}
+                        <button className="button quiet" disabled={busy || editor === item.id} onClick={(event) => startEdit(item.id, event.currentTarget)}
+                          aria-label={`Edit ${item.place.name} stop`}><Pencil size={14} aria-hidden="true" />Edit</button>
+                      </div>
+                    </div>
+                    {editor === item.id && stopForm}
+                  </li>
+                ))}
+              </ol>
+            ) : !editor && <p className="muted">Add your first stop here or while reviewing photos.</p>}
+          </section>
+        </>
+      )}
+    </>
+  )
+}
+
+function normalize(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
+}
+
+function TripIndex({ trips, active, search, onSearch, onSelect }: {
+  trips: TimelineTrip[]
+  active: string | null
+  search: string
+  onSearch: (value: string) => void
+  onSelect: (id: string) => void
+}) {
+  const query = normalize(search.trim())
+  const words = query.split(/\s+/)
+  const visible = !query ? trips : trips.filter((trip) => {
+    const title = normalize(trip.title)
+    return words.every((word) => title.includes(word) ||
+      (/^\d{4}$/.test(word) && trip.start_date.slice(0, 4) <= word && trip.end_date.slice(0, 4) >= word))
+  })
+  const list = useRef<HTMLUListElement>(null)
+  const current = useRef<HTMLButtonElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const container = list.current
+    const selected = current.current
+    if (!container) return
+    if (query || !selected) {
+      container.scrollTop = 0
+      return
+    }
+    // Reveal a deep-linked trip without moving the page or stealing focus.
+    const top = selected.offsetTop - container.scrollTop
+    if (top < 0 || top + selected.offsetHeight > container.clientHeight) {
+      container.scrollTop = selected.offsetTop - container.clientHeight / 2
+    }
+  }, [active, query, trips])
+
+  return (
+    <>
+      <div className="trip-index-header">
+        <div className="section-heading">
+          <h2>Your trips</h2>
+          <span role="status">{query ? `${visible.length} of ${trips.length}` : trips.length}</span>
+        </div>
+        <div className="trip-search">
+          <Search size={17} aria-hidden="true" />
+          <input type="search" ref={field} aria-label="Find a trip" placeholder="Search by name or year" value={search}
+            onChange={(event) => onSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && visible.length === 1) onSelect(visible[0].id)
+            }} />
+          {search && <button className="icon-button" aria-label="Clear trip search" onClick={() => { onSearch(''); field.current?.focus() }}><X size={16} aria-hidden="true" /></button>}
+        </div>
+      </div>
+      {visible.length === 0 && <p className="muted">No trips match your search.</p>}
+      <ul className="trip-index-list" ref={list} role="list">
+        {visible.map((item, index) => {
+          const year = item.start_date.slice(0, 4)
+          return (
+            <li key={item.id}>
+              {year !== visible[index - 1]?.start_date.slice(0, 4) && <h3>{year}</h3>}
+              <button type="button" className="trip-choice" ref={active === item.id ? current : null}
+                aria-pressed={active === item.id} onClick={() => onSelect(item.id)}>
+                <TripCover key={item.cover} cover={item.cover} />
+                <strong>{item.title}</strong>
+                <small>{tripDates(item)}</small>
+                <ChevronRight size={17} aria-hidden="true" />
+              </button>
             </li>
-          ))}
-        </ol>
-      ) : !editor && <p className="muted">Add your stops here or while reviewing photos.</p>}
-    </section>
+          )
+        })}
+      </ul>
+    </>
   )
 }
 
 export function TripsPage({ params, change }: { params: URLSearchParams; change: ChangeQuery }) {
-  const tripId = params.get('trip')
-  const trips = useList<Trip>('trips/')
-  const trip = useApi<TripDetail>(tripId ? `trips/${encodeURIComponent(tripId)}/` : null)
+  const trips = useList<TimelineTrip>('trips/?covers=1')
   const [search, setSearch] = useState('')
-  const [tripDirty, setTripDirty] = useState(false)
-  const [stopDirty, setStopDirty] = useState(false)
-  const [editingTrip, setEditingTrip] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const detail = useRef<HTMLDivElement>(null)
-  const query = search.trim().toLocaleLowerCase()
-  const visibleTrips = trips.data?.filter((item) =>
-    item.title.toLocaleLowerCase().includes(query) ||
-    (/^\d{4}$/.test(query) && item.start_date.slice(0, 4) <= query && item.end_date.slice(0, 4) >= query)
-  )
+  const previous = useRef<string | null>(null)
+  const creating = params.get('new') === '1'
+  const requested = params.get('trip')
+  const tripId = creating ? null : requested || trips.data?.[0]?.id || null
+  const hasTrips = !!trips.data?.length
+  const browse = expanded || (!requested && !creating)
+  const returnTo = previous.current ?? trips.data?.[0]?.id
 
-  useEffect(() => {
-    setEditingTrip(false)
-  }, [tripId])
+  function showTrip(id: string | null) {
+    change({ trip: id, new: id ? null : '1' })
+    setExpanded(false)
+    requestAnimationFrame(() => {
+      const pane = detail.current
+      if (!pane) return
+      pane.focus({ preventScroll: true })
+      if (pane.getBoundingClientRect().top < parseFloat(getComputedStyle(pane).scrollMarginTop)) {
+        pane.scrollIntoView({ block: 'start' })
+      }
+    })
+  }
 
   function selectTrip(id: string | null) {
-    if (id !== tripId) {
-      if ((tripDirty || stopDirty) && !window.confirm('Discard unsaved changes before switching trips?')) return
-      change({ trip: id })
-    }
-    if (window.matchMedia('(max-width: 740px)').matches) {
-      detail.current?.scrollIntoView({ block: 'start' })
-    }
+    if (id !== tripId && dirty && !window.confirm('Discard unsaved changes before switching trips?')) return
+    if (!id) previous.current = tripId
+    showTrip(id)
   }
 
   function onSave(saved: Trip) {
-    setEditingTrip(false)
     setSearch('')
     trips.reload()
-    if (tripId === saved.id) trip.reload()
-    else change({ trip: saved.id })
+    if (requested !== saved.id) showTrip(saved.id)
   }
 
   return (
-    <>
-      <div className="page-heading workflow-heading">
+    <div className="trips-page">
+      <div className="page-heading">
         <h1>Trips</h1>
         {tripId && <button className="button primary" onClick={() => selectTrip(null)}><Plus size={17} aria-hidden="true" />New trip</button>}
       </div>
-      <div className="workflow-trip-layout">
-        <aside className="panel form-stack workflow-card workflow-trip-index" aria-label="Trip list">
-          <h2>Your trips</h2>
-          {(trips.data?.length ?? 0) > 1 && (
-            <label>Find a trip
-              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name or year" />
-            </label>
-          )}
-          {trips.loading && <p role="status" className="muted">Loading trips…</p>}
-          {trips.error && <p role="alert" className="error">{trips.error}</p>}
-          {trips.data?.length === 0 && <p className="muted">Your trips will appear here.</p>}
-          {query && visibleTrips?.length === 0 && <p className="muted">No trips match your search.</p>}
-          {visibleTrips && visibleTrips.length > 0 && (
-            <ul className="workflow-trip-list" role="list">
-              {visibleTrips.map((item) => (
-                <li key={item.id}>
-                  <button type="button" className="workflow-trip-choice" aria-pressed={tripId === item.id} onClick={() => selectTrip(item.id)}>
-                    <strong>{item.title}</strong><span>{tripDates(item)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
-        <div className="stack workflow-trip-detail" ref={detail}>
-          {!tripId && (
-            <section className="panel form-stack workflow-card">
-              <h2>New trip</h2>
-              <p className="muted">Give your trip a name and dates. You can add stops and import photos next.</p>
-              <TripForm onSave={onSave} onDirtyChange={setTripDirty} />
+      {trips.loading && <p role="status" className="muted">Loading trips…</p>}
+      {trips.error && <div className="actions">
+        <p role="alert" className="error">{trips.error}</p>
+        <button className="button" onClick={trips.reload}>Retry</button>
+      </div>}
+      <div className="trips-layout" data-index={hasTrips}>
+        {hasTrips && trips.data && (
+          <aside className="trip-index" aria-label="Trip list">
+            {(requested || creating) && (
+              <button className="button trip-browse" aria-expanded={expanded} aria-controls="trip-options" onClick={() => setExpanded(!expanded)}>
+                <ListFilter size={17} aria-hidden="true" />{expanded ? 'Hide trips' : 'Browse trips'}
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+            )}
+            <div id="trip-options" data-expanded={browse}>
+              <TripIndex trips={trips.data} active={tripId} search={search} onSearch={setSearch} onSelect={selectTrip} />
+            </div>
+          </aside>
+        )}
+        <div className="itinerary" ref={detail} tabIndex={-1}>
+          {tripId ? (
+            <Itinerary key={tripId} id={tripId} summary={trips.data?.find((item) => item.id === tripId)}
+              dirty={dirty} onSave={onSave} onDirtyChange={setDirty} />
+          ) : (creating || trips.data?.length === 0) && (
+            <section className="trip-create">
+              <h2>{trips.data?.length === 0 ? 'Your first trip' : 'New trip'}</h2>
+              <p className="muted">Choose your dates, then add stops and photos.</p>
+              <TripForm onSave={onSave} onDirtyChange={setDirty}
+                onCancel={returnTo ? () => showTrip(returnTo) : undefined} />
             </section>
-          )}
-          {trip.loading && <p role="status" className="muted">Loading trip…</p>}
-          {trip.error && <p role="alert" className="error">{trip.error}</p>}
-          {trip.data && (
-            <>
-              <section className="panel form-stack workflow-card workflow-trip-summary">
-                <div className="section-heading workflow-trip-title">
-                  <div>
-                    <h2>{trip.data.title}</h2>
-                    <p className="trip-metadata">
-                      <span><CalendarDays size={16} aria-hidden="true" />{tripDates(trip.data)}</span>
-                      <span><MapPin size={16} aria-hidden="true" />{trip.data.visits.length} {trip.data.visits.length === 1 ? 'stop' : 'stops'}</span>
-                    </p>
-                  </div>
-                  <div className="actions trip-actions">
-                    <a className="button" href={`?trip=${encodeURIComponent(trip.data.id)}`}>View in archive</a>
-                    {!editingTrip && <button className="button quiet" onClick={() => setEditingTrip(true)}>Edit trip details</button>}
-                  </div>
-                </div>
-                {editingTrip && <TripForm key={trip.data.id} trip={trip.data} onSave={onSave} onCancel={() => setEditingTrip(false)} onDirtyChange={setTripDirty} />}
-              </section>
-              <TripStops key={trip.data.id} trip={trip.data} onSave={trip.reload} dirty={stopDirty} onDirtyChange={setStopDirty} />
-              <section className="panel workflow-card workflow-trip-import" aria-label="Import photos">
-                <ImportInstructions key={trip.data.id} trip={trip.data} />
-              </section>
-            </>
           )}
         </div>
       </div>
-    </>
+    </div>
   )
 }
