@@ -8,7 +8,12 @@ A personal travel journal with an interactive map, a trip timeline, and photo ga
 
 The app uses Django REST Framework and PostgreSQL for its catalog and React with TypeScript for the browser interface.
 
-- [Run the app on Windows](docs/local-development.md)
+Search approved photos by place, trip or caption with Ctrl+K. Mark favorites, edit captions and revisit stops from the gallery. Imports from a phone, Google Takeout or Instagram stay in review until you approve them.
+
+After [Windows setup](docs/local-development.md), run `.\Start-PinFrame.ps1` to serve the built app on one local port.
+
+- [Check import progress from PowerShell](docs/journal-status.md)
+- [Test the owner workflow in Edge](docs/browser-tests.md)
 - [App design](docs/specs/2026-11-22-travelmap-design.md)
 - [Implementation plan](docs/plans/2026-11-23-pin-and-frame-implementation.md)
 - [Research and project handoff](docs/handoff/2026-11-22-handoff.md)
