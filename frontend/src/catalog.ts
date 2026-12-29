@@ -7,6 +7,7 @@ export interface PageResult<T> {
 
 export interface Trip {
   id: string
+  version: string
   title: string
   start_date: string
   end_date: string
@@ -19,11 +20,14 @@ export interface Coordinates {
 
 export interface Place extends Coordinates {
   id: string
+  version: string
   name: string
 }
 
 export interface Visit {
   id: string
+  version: string
+  assignment_version: string
   place: Place
   visited_on: string
   position: number
@@ -33,7 +37,7 @@ export interface TripDetail extends Trip {
   visits: Visit[]
 }
 
-export interface Pin extends Place {
+export interface Pin extends Omit<Place, 'version'> {
   photo_count: number
 }
 

@@ -284,7 +284,7 @@ class CatalogTests(TestCase):
             trip=self.trip, place=self.place, visited_on=self.trip.end_date, position=2_147_483_647
         )
         url = f"/api/v1/trips/{self.trip.id}/reorder-stops/"
-        pair = {"earlier": self.visit.id, "later": middle.id}
+        pair = {"earlier": self.visit.id, "later": middle.id, "earlier_position": 1, "later_position": 7}
 
         self.assertEqual(self.api.post(url, pair).status_code, 204)
         self.assertEqual(self.api.post(url, pair).status_code, 409)
@@ -311,7 +311,12 @@ class CatalogTests(TestCase):
             (self.visit, 400),
         ]:
             with self.subTest(later=later.id):
-                response = self.api.post(url, {"earlier": self.visit.id, "later": later.id})
+                response = self.api.post(url, {
+                    "earlier": self.visit.id,
+                    "later": later.id,
+                    "earlier_position": self.visit.position,
+                    "later_position": later.position,
+                })
                 self.assertEqual(response.status_code, expected_status)
         self.assertEqual(
             list(self.trip.visits.values_list("id", "position")),

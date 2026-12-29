@@ -1,17 +1,16 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, messageFor } from './api'
 import type { Coordinates, Place, TripDetail, Visit } from './catalog'
 import { useUnsavedChanges } from './navigation'
-
-const TravelMap = lazy(() => import('./TravelMap'))
+import { SafeTravelMap } from './SafeTravelMap'
 
 interface VisitEditorProps {
   trip: TripDetail
   places: Place[]
   visit?: Visit
   hint?: Coordinates
-  onSave: (id: string) => void
+  onSave: (saved: Pick<Visit, 'id' | 'assignment_version'>) => void
   onPlaceSaved?: () => void
   onDirtyChange?: (dirty: boolean) => void
   onCancel?: () => void
@@ -25,15 +24,17 @@ function placeDraft(point?: Coordinates, name = '') {
   }
 }
 
-export function VisitEditor({ trip, places, visit, hint, onSave, onPlaceSaved, onDirtyChange, onCancel }: VisitEditorProps) {
+export function VisitEditor({ trip, places, visit: current, hint, onSave, onPlaceSaved, onDirtyChange, onCancel }: VisitEditorProps) {
+  const [visit] = useState(current)
   const nextPosition = trip.visits.reduce((last, item) => Math.max(last, item.position), 0) + 1
-  const initialDate = visit?.visited_on ?? trip.visits.at(-1)?.visited_on ?? trip.start_date
-  const initialPosition = String(visit?.position ?? nextPosition)
+  const [initialDate] = useState(visit?.visited_on ?? trip.visits.at(-1)?.visited_on ?? trip.start_date)
+  const [initialPosition] = useState(String(visit?.position ?? nextPosition))
   const [date, setDate] = useState(initialDate)
   const [position, setPosition] = useState(initialPosition)
   const [existingPlace, setExistingPlace] = useState(visit?.place.id ?? '')
   const [newPlace, setNewPlace] = useState(() => placeDraft(hint))
   const [sharedPlace, setSharedPlace] = useState<ReturnType<typeof placeDraft> | null>(null)
+  const [originalPlace, setOriginalPlace] = useState<Place>()
   const editingPlace = sharedPlace !== null
   const draft = sharedPlace ?? newPlace
   const updateDraft = editingPlace ? setSharedPlace : setNewPlace
@@ -44,7 +45,7 @@ export function VisitEditor({ trip, places, visit, hint, onSave, onPlaceSaved, o
   const [notice, setNotice] = useState('')
   const selectedPlace = places.find((place) => place.id === existingPlace)
     ?? (visit?.place.id === existingPlace ? visit.place : undefined)
-  const previous = placeDraft(selectedPlace, selectedPlace?.name)
+  const previous = placeDraft(originalPlace, originalPlace?.name)
   const initial = placeDraft(hint)
   const changedPlace = editingPlace && (draft.name !== previous.name
     || latitude !== previous.latitude || longitude !== previous.longitude)
@@ -67,7 +68,8 @@ export function VisitEditor({ trip, places, visit, hint, onSave, onPlaceSaved, o
 
   function editPlace() {
     if (!selectedPlace) return
-    setSharedPlace(previous)
+    setOriginalPlace(selectedPlace)
+    setSharedPlace(placeDraft(selectedPlace, selectedPlace.name))
     setError('')
     setNotice('')
   }
@@ -96,21 +98,23 @@ export function VisitEditor({ trip, places, visit, hint, onSave, onPlaceSaved, o
     }
     try {
       if (editingPlace) {
-        await api(`places/${existingPlace}/`, { method: 'PATCH', body: placeValues })
+        await api(`places/${existingPlace}/`, {
+          method: 'PATCH', body: { ...placeValues, version: originalPlace?.version },
+        })
         setSharedPlace(null)
         setShowMap(false)
         setNotice('Place updated for all visits. You can keep editing this stop.')
         onPlaceSaved?.()
         return
       }
-      const saved = await api<{ id: string }>(visit ? `visits/${visit.id}/` : 'visits/', {
+      const saved = await api<Pick<Visit, 'id' | 'assignment_version'>>(visit ? `visits/${visit.id}/` : 'visits/', {
         method: visit ? 'PATCH' : 'POST',
         body: {
-          trip: trip.id, visited_on: date, position: Number(position),
+          trip: trip.id, visited_on: date, position: Number(position), version: visit?.version,
           ...(existingPlace ? { place: existingPlace } : { new_place: placeValues }),
         },
       })
-      onSave(saved.id)
+      onSave(saved)
     } catch (error) {
       setError(messageFor(error))
     } finally {
@@ -145,14 +149,10 @@ export function VisitEditor({ trip, places, visit, hint, onSave, onPlaceSaved, o
             <div className="section-heading">
               <p className="workflow-field-title">Pin location</p>
               <button type="button" className="button" onClick={() => setShowMap(!showMap)} disabled={busy} aria-expanded={showMap}>
-                {showMap ? 'Hide map' : 'Pick on map'}
+                {showMap ? 'Close picker' : 'Pick on map'}
               </button>
             </div>
-            {showMap && (
-              <Suspense fallback={<p role="status">Opening map…</p>}>
-                <TravelMap points={points} onPick={pickCoordinates} />
-              </Suspense>
-            )}
+            {showMap && <SafeTravelMap points={points} onPick={pickCoordinates} />}
             <div className="form-row">
               <label>Latitude<input type="number" min="-90" max="90" step="any" value={latitude} onChange={(event) => updateDraft({ ...draft, latitude: event.target.value })} disabled={busy} required /></label>
               <label>Longitude<input type="number" min="-180" max="180" step="any" value={longitude} onChange={(event) => updateDraft({ ...draft, longitude: event.target.value })} disabled={busy} required /></label>

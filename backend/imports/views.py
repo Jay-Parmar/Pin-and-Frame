@@ -8,7 +8,8 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from catalog.models import Photo, Visit
+from catalog.models import Photo, Place, Visit
+from catalog.serializers import StaleEdit
 
 from .models import ImportItem, ImportRun
 from .review import review_summary, review_token
@@ -80,15 +81,19 @@ class ReviewPhotos(APIView):
         serializer.is_valid(raise_exception=True)
         values = serializer.validated_data
         photo_ids = set(values["photo_ids"])
-        photos = Photo.objects.filter(pk__in=photo_ids)
-        run = values.get("run")
-        if run is not None:
-            photos = photos.filter(pk__in=run.items.values("photo_id"))
-        visit = values.get("visit")
-        if visit is not None:
-            visit = get_object_or_404(Visit.objects.select_for_update(), pk=visit.pk)
-            if run is not None and run.trip_id != visit.trip_id:
+        run = values["run"]
+        photos = Photo.objects.filter(pk__in=photo_ids).filter(pk__in=run.items.values("photo_id"))
+        visit = None
+        if values.get("visit") is not None:
+            visit = Visit.objects.select_for_update().filter(pk=values["visit"]).first()
+            if visit is None:
+                raise StaleEdit("That stop was removed. Refresh the batch and choose another stop.")
+            if run.trip_id != visit.trip_id:
                 raise serializers.ValidationError({"visit": "Choose a stop from this import's trip."})
+            # Read the destination only after locking the visit that points to it.
+            visit.place = Place.objects.select_for_update().get(pk=visit.place_id)
+            if visit.assignment_version != values["visit_version"]:
+                raise StaleEdit("The selected stop changed. Refresh the batch and check its details.")
         locked = list(
             photos.order_by("pk")
             .select_related("visit")
@@ -97,13 +102,13 @@ class ReviewPhotos(APIView):
         )
         if len(locked) != len(photo_ids):
             raise serializers.ValidationError({"photo_ids": "One or more photos are unavailable for review."})
-        tokens = values.get("review_tokens")
-        if tokens and any(review_token(photo) != tokens[str(photo.pk)] for photo in locked):
+        tokens = values["review_tokens"]
+        if any(review_token(photo) != tokens[str(photo.pk)] for photo in locked):
             return Response(
                 {"detail": "A selected photo changed. Refresh the batch and review your selection again."},
                 status=status.HTTP_409_CONFLICT,
             )
-        if run is not None and not values["confirm_other_trip"]:
+        if not values["confirm_other_trip"]:
             if any(photo.visit_id and photo.visit.trip_id != run.trip_id for photo in locked):
                 return Response(
                     {"detail": "Some photos belong to another trip. Refresh the batch and confirm the change."},

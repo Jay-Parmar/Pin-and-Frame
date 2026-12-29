@@ -5,7 +5,7 @@ import { api, messageFor, OWNER_SESSION_REQUIRED_EVENT } from './api'
 import type { Session } from './api'
 import { ArchivePage } from './ArchivePage'
 import { ImportsPage } from './ImportsPage'
-import { useQueryParams } from './navigation'
+import { confirmDiscard, useQueryParams } from './navigation'
 import { TripsPage } from './TripsPage'
 
 function Brand() {
@@ -137,6 +137,7 @@ export function App() {
   }, [replaceSession])
 
   async function signOut() {
+    if (!confirmDiscard('Discard unsaved changes and sign out?')) return
     setSignOutError('')
     setSigningOut(true)
     try {

@@ -55,5 +55,5 @@ def suggest_visit(item, visits, photo_day):
             reason = "Instagram publication date"
         matches = [visit for visit in visits if visit.visited_on == day]
     if len(matches) == 1:
-        return matches[0].pk, reason
+        return matches[0], reason
     return None, None

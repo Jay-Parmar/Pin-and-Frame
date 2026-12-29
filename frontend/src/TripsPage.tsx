@@ -11,12 +11,14 @@ import { VisitEditor } from './VisitEditor'
 import './workflow.css'
 import './trips.css'
 
-function TripForm({ trip, onSave, onCancel, onDirtyChange }: {
+function TripForm({ trip: current, onSave, onCancel, onDirtyChange }: {
   trip?: TripDetail
   onSave: (trip: Trip) => void
   onCancel?: () => void
   onDirtyChange: (dirty: boolean) => void
 }) {
+  // A background refresh must not advance the version of an open draft.
+  const [trip] = useState(current)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [title, setTitle] = useState(trip?.title ?? '')
@@ -24,7 +26,7 @@ function TripForm({ trip, onSave, onCancel, onDirtyChange }: {
   const [end, setEnd] = useState(trip?.end_date ?? '')
   const dirty = title !== (trip?.title ?? '') || start !== (trip?.start_date ?? '') || end !== (trip?.end_date ?? '')
   useUnsavedChanges(dirty || busy, onDirtyChange)
-  const dates = trip?.visits.map((visit) => visit.visited_on).sort() ?? []
+  const dates = current?.visits.map((visit) => visit.visited_on).sort() ?? []
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -33,7 +35,7 @@ function TripForm({ trip, onSave, onCancel, onDirtyChange }: {
     try {
       const saved = await api<Trip>(trip ? `trips/${trip.id}/` : 'trips/', {
         method: trip ? 'PATCH' : 'POST',
-        body: { title: title.trim(), start_date: start, end_date: end },
+        body: { title: title.trim(), start_date: start, end_date: end, version: trip?.version },
       })
       onSave(saved)
     } catch (error) {
