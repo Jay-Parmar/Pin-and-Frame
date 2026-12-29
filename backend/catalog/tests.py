@@ -111,6 +111,70 @@ class CatalogTests(TestCase):
         self.api = APIClient()
         self.api.force_authenticate(self.owner)
 
+    def test_library_search_combines_trip_place_and_caption(self):
+        endpoint = "/api/v1/photos/"
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+        result = self.api.get(endpoint, {"q": "SPRING garden first"}).json()
+        self.assertEqual(result["count"], 1)
+        photo = result["results"][0]
+        self.assertEqual(photo["id"], str(self.photo.id))
+        self.assertEqual(photo["place_name"], "Garden")
+        self.assertEqual(photo["trip_title"], "Spring walk")
+        self.assertNotIn("sha256", photo)
+        self.assertNotIn("latitude", photo)
+        self.assertEqual(self.api.get(endpoint, {"year": 2026, "q": "First"}).json()["count"], 0)
+        self.assertEqual(self.api.get(endpoint, {"place": "missing"}).status_code, 400)
+        self.assertEqual(self.api.get(endpoint, {"sort": "random"}).status_code, 400)
+
+    def test_timeline_covers_follow_approval(self):
+        def covers():
+            return self.api.get("/api/v1/trips/", {"covers": 1, "year": 2025}).json()["results"]
+
+        self.assertEqual(covers()[0]["cover"], f"/api/v1/photos/{self.photo.id}/thumbnail/")
+        Photo.objects.filter(pk=self.photo.id).update(visit=None, state=Photo.State.PENDING)
+        self.assertIsNone(covers()[0]["cover"])
+        self.assertNotIn("cover", self.api.get("/api/v1/trips/").json()["results"][0])
+
+    def test_library_pages_stay_ordered_and_hide_unapproved_photos(self):
+        endpoint = "/api/v1/photos/"
+        copies = [
+            Photo(
+                sha256=str(i).zfill(64), visit=self.visit, state=Photo.State.APPROVED,
+                captured_on=self.trip.end_date, width=1, height=1,
+                thumbnail_key="copy.webp", display_key="full.webp",
+            )
+            for i in range(31)
+        ]
+        Photo.objects.bulk_create(copies)
+        photos = self.api.get(endpoint).json()
+        page_two = self.api.get(endpoint, {"page": 2}).json()
+        self.assertEqual(photos["count"], 33)
+        self.assertEqual(page_two["offset"], 30)
+        ids = [p["id"] for p in photos["results"] + page_two["results"]]
+        self.assertEqual(ids[:31], sorted(str(p.id) for p in copies))
+        self.assertEqual(ids[31], str(self.photo.id))
+        self.assertEqual(self.api.get(endpoint, {"sort": "oldest"}).json()["results"][0]["id"], ids[31])
+
+    def test_edit_caption_and_favorite_without_changing_assignment(self):
+        url = f"/api/v1/photos/{self.photo.pk}/favorite/"
+        update = {"favorite": True}
+        self.assertEqual(self.api.patch(url, update, format="json").json(), update)
+        self.assertEqual(self.api.patch(url, {"visit": None}, format="json").status_code, 400)
+        caption_url = f"/api/v1/photos/{self.photo.pk}/caption/"
+        edit = {"caption": "Leaves", "previous_caption": "First visit"}
+        self.assertEqual(self.api.patch(caption_url, edit, format="json").json(), {"caption": "Leaves"})
+        self.assertEqual(self.api.patch(caption_url, edit, format="json").status_code, 409)
+        found = self.api.get("/api/v1/photos/", {"favorite": "true", "q": "Leaves"}).json()
+        self.assertEqual(found["count"], 1)
+        self.assertEqual(found["results"][0]["visit"], str(self.visit.id))
+        self.assertEqual(self.api.get("/api/v1/photos/").json()["count"], 2)
+        self.assertEqual(self.api.get("/api/v1/photos/", {"favorite": "false"}).json()["count"], 1)
+        self.assertEqual(self.client.patch(url, update, content_type="application/json").status_code, 403)
+        for state in [Photo.State.PENDING, Photo.State.IGNORED]:
+            Photo.objects.filter(pk=self.photo.pk).update(visit=None, state=state)
+            self.assertEqual(self.api.patch(url, update, format="json").status_code, 404)
+            self.assertEqual(self.api.get("/api/v1/photos/", {"favorite": "true"}).json()["count"], 0)
+
     def test_map_and_gallery_count_repeat_visits(self):
         map_path = "/api/v1/places/map/"
         result = self.api.get(map_path).json()
@@ -150,6 +214,17 @@ class CatalogTests(TestCase):
             photo["thumbnail_url"], f"/api/v1/photos/{self.photo.id}/thumbnail/"
         )
         self.assertNotIn("thumbnail_key", photo)
+
+    def test_place_visit_list_limits_the_gallery_to_one_trip(self):
+        other = Place.objects.create(name="Other", latitude=1, longitude=2)
+        Visit.objects.create(trip=self.trip, place=other, position=2, visited_on=self.trip.end_date)
+        url = "/api/v1/visits/"
+        visits = self.api.get(url, {"place": self.place.pk}).json()["results"]
+        self.assertEqual([v["id"] for v in visits], [str(self.other_visit.pk), str(self.visit.pk)])
+        self.assertEqual(self.api.get(url, {"place": self.place.pk, "year": 2025}).json()["count"], 1)
+        photos = self.api.get("/api/v1/photos/", {"place": self.place.pk, "visit": visits[1]["id"]}).json()
+        self.assertEqual([p["id"] for p in photos["results"]], [str(self.photo.pk)])
+        self.assertEqual(self.api.get(url, {"place": "unknown"}).status_code, 400)
 
     def test_trip_detail_orders_visits_and_year_filters_trips(self):
         new_place = Place.objects.create(name="Lake", latitude=0, longitude=0)
