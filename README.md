@@ -8,7 +8,9 @@ A personal travel journal with an interactive map, a trip timeline, and photo ga
 
 The app uses Django REST Framework and PostgreSQL for its catalog and React with TypeScript for the browser interface.
 
-Search approved photos by place, trip or caption with Ctrl+K. Mark favorites, edit captions and revisit stops from the gallery. Imports from a phone, Google Takeout or Instagram stay in review until you approve them.
+Search the archive by place, trip or caption with Ctrl+K. Mark favorites, edit captions and revisit stops from the gallery. Imports from a phone, Google Takeout or Instagram stay in review until you approve them.
+
+Import Instagram posts and stories from a JSON export. [Include MP4 videos](docs/local-development.md#instagram-stories-and-video) to play clips from posts, stories and reels in the private viewer. Filter a batch by media type or GPS availability to find the next stop to review.
 
 After [Windows setup](docs/local-development.md), run `.\Start-PinFrame.ps1` to serve the built app on one local port.
 
