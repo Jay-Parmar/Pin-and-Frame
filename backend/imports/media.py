@@ -31,7 +31,7 @@ def copy_source(open_file):
             while chunk := source.read(COPY_CHUNK_BYTES):
                 size += len(chunk)
                 if size > MAX_SOURCE_BYTES:
-                    raise SourceError("Photo exceeds the 128 MB source limit.")
+                    raise SourceError("Media exceeds the 128 MB source limit.")
                 checksum.update(chunk)
                 content.write(chunk)
         content.seek(0)
