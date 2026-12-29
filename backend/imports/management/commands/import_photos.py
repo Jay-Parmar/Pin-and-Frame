@@ -11,6 +11,7 @@ from imports.instagram import instagram_items
 from imports.models import ImportItem, ImportRun
 from imports.sources import SourceError, device_items
 from imports.takeout import takeout_items
+from imports.video import ffmpeg_path
 
 
 SOURCES = {
@@ -31,10 +32,16 @@ class Command(BaseCommand):
         parser.add_argument("--to-date", type=date.fromisoformat)
         parser.add_argument(
             "--repair-media", action="store_true",
-            help="Check reused WebP copies and regenerate damaged or incorrectly sized copies.",
+            help="Check reused media and rebuild damaged copies from matching originals.",
+        )
+        parser.add_argument(
+            "--include-videos", action="store_true",
+            help="Import Instagram MP4s for local playback. Requires FFmpeg.",
         )
 
-    def handle(self, path, source, trip, from_date, to_date, repair_media, **options):
+    def handle(self, path, source, trip, from_date, to_date, repair_media, include_videos, **options):
+        if include_videos and source != ImportRun.Source.INSTAGRAM:
+            raise CommandError("--include-videos is only available for Instagram.")
         if from_date and to_date and from_date > to_date:
             raise CommandError("The start date must be on or before the end date.")
         try:
@@ -52,8 +59,13 @@ class Command(BaseCommand):
         except Trip.DoesNotExist:
             raise CommandError("The trip does not exist.") from None
         try:
+            if include_videos:
+                ffmpeg_path()
+                items = instagram_items(root, include_videos=True)
+            else:
+                items = SOURCES[source](root)
             run, counts = import_photos(
-                source, target_trip, SOURCES[source](root), from_date, to_date, repair_media=repair_media
+                source, target_trip, items, from_date, to_date, repair_media=repair_media
             )
         except SourceError as error:
             raise CommandError(str(error)) from None

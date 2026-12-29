@@ -12,6 +12,8 @@
 .trip-actions { gap: .35rem; }
 .trip-status { font-size: .9rem; overflow-wrap: anywhere; }
 .workflow-trip-detail .command { line-height: 1.55; user-select: all; }
+.instagram-options { display: grid; gap: .3rem; }
+.instagram-options .muted { font-size: .88rem; }
 .workflow-trip-detail .workflow-stop-editor h3 { scroll-margin: calc(var(--header-offset) + 2rem) 0 14rem; }
 .workflow-trip-detail .workflow-visit-form { grid-template-columns: minmax(0, 1fr); }
 .trip-gallery-link { text-decoration: none; }

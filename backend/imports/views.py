@@ -13,7 +13,7 @@ from catalog.serializers import StaleEdit
 
 from .models import ImportItem, ImportRun
 from .review import review_summary, review_token
-from .serializers import ImportItemSerializer, ImportRunSerializer, ReviewSerializer
+from .serializers import ImportItemFilters, ImportItemSerializer, ImportRunSerializer, ReviewSerializer
 
 
 class ImportRunList(generics.ListAPIView):
@@ -44,6 +44,21 @@ class ImportItemList(generics.ListAPIView):
 
     def get_queryset(self):
         items = self.run.items.select_related("photo__visit")
+        filters = ImportItemFilters(data=self.request.query_params.dict())
+        filters.is_valid(raise_exception=True)
+        values = filters.validated_data
+        if values:
+            items = items.filter(
+                result__in=[ImportItem.Result.IMPORTED, ImportItem.Result.REUSED],
+                photo__isnull=False,
+            )
+        if values.get("media_type") == "video":
+            items = items.exclude(photo__video_key="")
+        elif values.get("media_type") == "photo":
+            items = items.filter(photo__video_key="")
+        if "gps" in values:
+            items = items.filter(latitude__isnull=False, longitude__isnull=False)
+
         status = self.request.query_params.get("status", "all")
         if status == "all":
             return items

@@ -19,4 +19,6 @@ The journal test signs in, creates a trip, reorders two stops and imports a gene
 
 Other cases cover cancelled navigation with unsaved edits, changes to a stop or review destination in another tab, year-specific cover photos, and removing or restoring a match across a gallery page boundary.
 
+The Instagram test uses FFmpeg with the libx264 encoder to generate a silent synthetic story, then checks filtering, playback, seeking, approval and gallery playback. Put FFmpeg on PATH or set `PINFRAME_FFMPEG` to the executable. This test skips when FFmpeg is unavailable.
+
 The journal test runs without WebGL. The map tests check the saved map preference and verify that the archive and stop editor still work if the map fails to load. A software-rendered map with a local style fixture checks that controls leave pins clickable at desktop and mobile widths. The suite blocks external requests.

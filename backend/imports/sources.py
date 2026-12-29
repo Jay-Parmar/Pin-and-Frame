@@ -29,6 +29,7 @@ class SourceImage:
     longitude: float | None = None
     issue: str = ""
     skipped: bool = False
+    is_video: bool = False
 
 
 def coordinates(latitude, longitude):

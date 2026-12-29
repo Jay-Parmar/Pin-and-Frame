@@ -57,6 +57,18 @@ Open `http://127.0.0.1:5173`.
 
 Keep the source separate from the generated media folder. Set an optional date window before copying the command. **Use trip dates** fills both dates, and either bound can be left blank. The command adds `--from-date YYYY-MM-DD` and `--to-date YYYY-MM-DD` for the bounds you chose. Instagram filters on the publication date in UTC. Leave both dates blank to include posts shared after the trip. Phone and Takeout imports use the available capture date. Photos with unknown dates remain available for review. Exact duplicates reuse the existing photo, and videos appear in the skipped count.
 
+### Instagram stories and video
+
+Choose the original Instagram JSON export ZIP or its extracted folder. The importer reads the posts, stories and reels manifests. A folder of media files alone lacks those manifests. The importer prefers individual carousel slides over the cover, combines duplicate references, and keeps publication times separate from camera dates.
+
+**Include videos** is off by default. To import MP4s, install a local FFmpeg build and put `ffmpeg` on your PATH, or set `$env:PINFRAME_FFMPEG` to the full path to its executable in the same shell as the import. Select **Include videos** before copying the command or add `--include-videos` to an Instagram import. Photos work without FFmpeg.
+
+Each MP4 needs room for an exact local copy plus two WebP previews. The source size limit is 128 MiB per file. The original video can contain personal metadata. Protect the media folder and its backups. The importer decodes a frame locally for the previews. It leaves the video and audio codecs unchanged, so playback depends on the browser's codec support. H.264 MP4s are a good choice for Chrome and Edge.
+
+Open **Imports** and choose **Videos** or **Photos** under **Media type**. Select **With GPS** to narrow the results to entries with coordinates. Open a video to play or seek. Select **Add stop at GPS** when available, check the date and place, and approve the selection to show it in the archive. An unknown capture date can still have an Instagram publication date.
+
+Run `check_media` to verify the previews and the checksum of each stored video. For video repair, use both `--include-videos` and `--repair-media` with the original export.
+
 ## Browse and edit
 
 In **Archive**, select a place to browse its visits or switch to **Photos**. Press Ctrl+K to search approved photos by trip, place and caption. Search terms and filters appear in the local URL and browser history. Clear filters to search the full archive. Year filters use the visit date.

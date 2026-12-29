@@ -1,8 +1,9 @@
-import { ArrowUpRight, Heart, ImageOff, MapPin, Pencil, X } from 'lucide-react'
+import { ArrowUpRight, Heart, MapPin, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, messageFor } from './api'
 import { photoDate } from './catalog'
 import type { PageResult, Photo } from './catalog'
+import { MediaThumbnail } from './MediaThumbnail'
 import { Pagination } from './Pagination'
 import { pageNumber, useUnsavedChanges } from './navigation'
 import { PhotoDialog } from './PhotoDialog'
@@ -223,21 +224,9 @@ function PhotoViewer({ initial, index, page, scope, onClose }: {
         </form>
       )}
       {loading && <p className="muted" role="status">Loading photos…</p>}
-      {saving && <p className="muted" role="status">Updating photo…</p>}
+      {saving && <p className="muted" role="status">Updating {photo.video_url ? 'video' : 'photo'}…</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </PhotoDialog>
-  )
-}
-
-function Thumbnail({ photo }: { photo: LibraryPhoto }) {
-  const [broken, setBroken] = useState(false)
-  return (
-    <>
-      {broken
-        ? <span className="photo-missing"><ImageOff aria-hidden="true" />Preview unavailable</span>
-        : <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt={photo.caption} onError={() => setBroken(true)} />}
-      {photo.favorite && <span className="gallery-photo-icon"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
-    </>
   )
 }
 
@@ -261,6 +250,8 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
   const name = compact ? placeName + ' gallery' : 'Photo library'
   const data = gallery.data
   const photos = data?.results ?? []
+  const hasVideo = photos.some((photo) => photo.video_url)
+  const unit = data?.count === 1 ? (hasVideo ? 'video' : 'photo') : (hasVideo ? 'items' : 'photos')
 
   useEffect(() => {
     setPreview(null)
@@ -287,7 +278,7 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
       <div className="section-heading">
         <div className="gallery-heading">
           {compact && <h2>{placeName}</h2>}
-          {data && <p ref={count} tabIndex={-1} className="muted" role="status">{data.count} {data.count === 1 ? 'photo' : 'photos'}</p>}
+          {data && <p ref={count} tabIndex={-1} className="muted" role="status">{data.count} {unit}</p>}
         </div>
         {onExpand && <button className="icon-button" onClick={onExpand} aria-label="Expand gallery"><ArrowUpRight size={21} aria-hidden="true" /></button>}
         {onClose && <button className="icon-button" onClick={onClose} aria-label={'Close ' + name}><X size={19} aria-hidden="true" /></button>}
@@ -306,8 +297,10 @@ export function Gallery({ scope, page, placeName, onPage, onExpand, onClose, chi
         <ul ref={grid} className="photo-grid">
           {photos.map((photo, index) => (
             <li key={photo.id}>
-              <button className="gallery-photo" onClick={() => setPreview(index)} aria-label={`Open photo ${data!.offset + index + 1}, ${photoDate(photo)}, ${photo.place_name}${photo.favorite ? ', favorite' : ''}`}>
-                <Thumbnail photo={photo} />
+              <button className="gallery-photo" onClick={() => setPreview(index)}
+                aria-label={`Open ${photo.video_url ? 'video' : 'photo'} ${data!.offset + index + 1}, ${photoDate(photo)}, ${photo.place_name}${photo.favorite ? ', favorite' : ''}`}>
+                <MediaThumbnail photo={photo} alt={photo.caption} />
+                {photo.favorite && <span className="gallery-photo-icon"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
               </button>
               {!compact && <strong>{photo.place_name}</strong>}
               <p className="muted">{photoDate(photo)}{!compact && ' · ' + photo.trip_title}</p>

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, messageFor } from './api'
 import { formatDate, photoDate } from './catalog'
 import type { Coordinates, PageResult, Photo, Place, Trip, TripDetail, Visit } from './catalog'
+import { MediaThumbnail } from './MediaThumbnail'
 import { confirmDiscard, pageNumber } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { Pagination } from './Pagination'
@@ -57,14 +58,17 @@ function filterValue(value: string | null): ReviewFilter {
   return reviewStates.find((status) => status === value) ?? 'pending'
 }
 
-function BatchSummary({ run, status, onFilter }: {
+function BatchSummary({ run, status, mediaType, gps, onFilter }: {
   run: ImportRun
   status: ReviewFilter
-  onFilter: (filter: ReviewFilter) => void
+  mediaType: string
+  gps: boolean
+  onFilter: ChangeQuery
 }) {
   const { approved, ignored, pending } = run.review_counts
   const reviewed = approved + ignored
   const total = reviewed + pending
+  const unit = run.source === 'instagram' ? 'items' : 'photos'
   const { imported, reused, failed, skipped } = run.counts
   const counts = { ...run.review_counts, failed, skipped, all: imported + reused + failed + skipped }
 
@@ -72,20 +76,31 @@ function BatchSummary({ run, status, onFilter }: {
     <>
       <div className="review-progress">
         <div className="section-heading">
-          <strong>{reviewed} of {total} photos reviewed</strong>
+          <strong>{reviewed} of {total} {unit} reviewed</strong>
           <span className="review-run-status" data-status={run.status}>{run.status}</span>
         </div>
-        {total > 0 && <progress aria-label="Photos reviewed" value={reviewed} max={total} />}
+        {total > 0 && <progress aria-label={run.source === 'instagram' ? 'Items reviewed' : 'Photos reviewed'} value={reviewed} max={total} />}
         <p className="muted">
           {imported} imported · {reused} reused · {skipped} skipped · <span className={failed ? 'error' : undefined}>{failed} failed</span>
         </p>
       </div>
       <div className="review-filters" role="group" aria-label="Filter import items">
         {reviewStates.map((state) => (
-          <button type="button" key={state} className="review-filter" aria-pressed={status === state} onClick={() => onFilter(state)}>
+          <button type="button" key={state} className="review-filter" aria-pressed={status === state} onClick={() => onFilter({ status: state })}>
             {reviewLabels[state]} <span>{counts[state]}</span>
           </button>
         ))}
+        <div className="review-media-filters">
+          <select aria-label="Media type" value={mediaType} onChange={(event) => onFilter({ media_type: event.target.value || null })}>
+            <option value="">All media</option>
+            <option value="photo">Photos</option>
+            <option value="video">Videos</option>
+          </select>
+          <label className="check">
+            <input type="checkbox" checked={gps} onChange={(event) => onFilter({ gps: event.target.checked ? '1' : null })} />
+            With GPS
+          </label>
+        </div>
       </div>
     </>
   )
@@ -115,6 +130,7 @@ function ReviewItems({
   const assignmentTitle = useRef<HTMLHeadingElement>(null)
   const stopTitle = useRef<HTMLHeadingElement>(null)
   const photos = Array.from(new Map(results.flatMap(({ photo }) => photo ? [[photo.id, photo] as const] : [])).values())
+  const unit = photos.some((photo) => photo.video_url) ? 'items' : 'photos'
   const photoIds = photos.map((photo) => photo.id)
   const selection = photos.filter((photo) => selected.has(photo.id))
   const otherTripIds = new Set(photos
@@ -244,7 +260,7 @@ function ReviewItems({
               </div>
             </div>
           )}
-          {status === 'all' && <p className="muted review-source-hint">All source entries, including duplicates. Entries for the same photo share one selection.</p>}
+          {status === 'all' && <p className="muted review-source-hint">All source entries, including duplicates. Entries for the same file share one selection.</p>}
           {photoIds.length > 0 && (
             <div className="review-select-bar">
               {status !== 'all' && (
@@ -256,7 +272,7 @@ function ReviewItems({
                     ref={(input) => { if (input) input.indeterminate = batchPhotoIds.some((id) => selected.has(id)) && !allSelected }}
                     onChange={selectPage}
                   />
-                  {otherTripIds.size ? 'Select photos for this trip' : 'Select this page'}
+                  {otherTripIds.size ? `Select ${unit} for this trip` : 'Select this page'}
                 </label>
               )}
               <span role="status" className="review-selected-count">{selected.size} selected</span>
@@ -274,14 +290,15 @@ function ReviewItems({
               return (
                 <li key={item.id} className="review-item review-record" data-selected={photo && selected.has(photo.id) ? 'true' : undefined}>
                   {photo && (
-                    <button className="image-button" onClick={() => setPreview({ photos, index: photoIds.indexOf(photo.id) })} aria-label={`Preview ${item.name}`}>
-                      <img src={photo.thumbnail_url} loading="lazy" decoding="async" alt="" />
+                    <button className="image-button" onClick={() => setPreview({ photos, index: photoIds.indexOf(photo.id) })}
+                      aria-label={photo.video_url ? `Preview video ${item.name}` : `Preview ${item.name}`}>
+                      <MediaThumbnail photo={photo} />
                     </button>
                   )}
                   <div className="review-description">
                     <strong>{item.name}</strong>
                     {status === 'all' && <span className="review-result">{item.result}</span>}
-                    {photo && <p className="muted">{photoDate(photo)} · {reviewLabels[photo.state]}</p>}
+                    {photo && <p className="muted">{photo.video_url && 'Video · '}{photoDate(photo)} · {reviewLabels[photo.state]}</p>}
                     {assigned && <p>{assigned.place.name} · Stop {assigned.position} · {formatDate(assigned.visited_on)}</p>}
                     {sourceDate && sourceDate !== photoCaptureDate && (
                       <p className="muted">Source capture date {formatDate(sourceDate)}</p>
@@ -318,7 +335,7 @@ function ReviewItems({
         </section>
         {photoIds.length > 0 && (
           <section className="panel workflow-card review-controls form-stack" aria-labelledby="review-assignment-title" aria-busy={busy}>
-            <h2 id="review-assignment-title" ref={assignmentTitle} tabIndex={-1}>Assign photos</h2>
+            <h2 id="review-assignment-title" ref={assignmentTitle} tabIndex={-1}>Assign {unit}</h2>
             {selection.length > 0 && (
               <div className="review-selection">
                 <div className="section-heading">
@@ -327,8 +344,8 @@ function ReviewItems({
                 </div>
                 <div className="review-thumbnails">
                   {selection.map((photo, index) => (
-                    <button className="image-button" key={photo.id} aria-label={`Preview selected photo ${index + 1}`} onClick={() => setPreview({ photos: selection, index })}>
-                      <img src={photo.thumbnail_url} alt="" />
+                    <button className="image-button" key={photo.id} aria-label={`Preview selected ${photo.video_url ? 'video' : 'photo'} ${index + 1}`} onClick={() => setPreview({ photos: selection, index })}>
+                      <MediaThumbnail photo={photo} />
                     </button>
                   ))}
                 </div>
@@ -337,7 +354,7 @@ function ReviewItems({
             {assignedElsewhere && (
               <label className="check error">
                 <input type="checkbox" checked={moveConfirmed} disabled={busy} onChange={(event) => setMoveConfirmed(event.target.checked)} />
-                Change photos assigned to another trip
+                Change {unit} assigned to another trip
               </label>
             )}
             <label>Assign to stop
@@ -391,11 +408,13 @@ function ReviewItems({
   )
 }
 
-function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage, onUpdate }: {
+function ReviewQueue({ run, trip, onVisitSaved, status, mediaType, gps, page, nextBatch, onPage, onUpdate }: {
   run: ImportRun
   trip: TripDetail
   onVisitSaved: () => void
   status: ReviewFilter
+  mediaType: string
+  gps: boolean
   page: number
   nextBatch?: ImportRun
   onPage: (page: number) => void
@@ -404,6 +423,8 @@ function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage,
   const byPhoto = status === 'pending' || status === 'approved' || status === 'ignored'
   const query = new URLSearchParams({ status, page: String(page) })
   if (byPhoto) query.set('unique', '1')
+  if (mediaType) query.set('media_type', mediaType)
+  if (gps) query.set('gps', '1')
   const items = useApi<PageResult<ImportItem>>(`imports/${run.id}/items/?${query}`)
   const data = items.data
 
@@ -419,6 +440,7 @@ function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage,
   if (!data) return <p role="status" className="muted">Loading photos…</p>
 
   if (data.results.length === 0) {
+    if (mediaType || gps) return <p role="status" className="muted">No items match these filters.</p>
     if (status !== 'pending') return <p className="muted">No items match this filter.</p>
     return (
       <section className="panel workflow-card review-complete">
@@ -437,6 +459,7 @@ function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage,
 
   return (
     <>
+      {(mediaType || gps) && <p role="status" className="muted">{data.count} {data.count === 1 ? 'match' : 'matches'} in {reviewLabels[status]}</p>}
       <ReviewItems
         key={data.results.map((item) => `${item.id}:${item.photo?.review_token}`).join(',')}
         results={data.results}
@@ -448,7 +471,8 @@ function ReviewQueue({ run, trip, onVisitSaved, status, page, nextBatch, onPage,
         onUpdate={(state, count) => {
           const emptied = byPhoto && status !== state && !data.next && count === data.results.length
           const result = state === 'pending' ? 'returned to review' : state
-          onUpdate(`${count} ${count === 1 ? 'photo' : 'photos'} ${result}.`, emptied && page > 1 ? page - 1 : page)
+          const unit = run.source === 'instagram' ? 'item' : 'photo'
+          onUpdate(`${count} ${unit}${count === 1 ? '' : 's'} ${result}.`, emptied && page > 1 ? page - 1 : page)
         }}
       />
       <Pagination page={page} next={data.next} previous={data.previous} onPage={onPage} />
@@ -466,10 +490,21 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
   const trip = useApi<TripDetail>(run ? `trips/${run.trip}/` : null)
   const nextBatch = visibleRuns?.find((item) => item.id !== run?.id && item.review_counts.pending > 0)
   const status = filterValue(params.get('status'))
+  const media = params.get('media_type')
+  const mediaType = media === 'photo' || media === 'video' ? media : ''
+  const gps = params.get('gps') === '1'
+  const filters = `${status}:${mediaType}:${gps}`
   const page = pageNumber(params)
   const [refresh, setRefresh] = useState(0)
-  const [notice, setNotice] = useState<{ run: string; status: ReviewFilter; page: number; message: string }>()
+  const [notice, setNotice] = useState<{ run: string; filters: string; page: number; message: string }>()
   const stream = useRef<HTMLDivElement>(null)
+
+  const changeFilters: ChangeQuery = (changes) => {
+    if (!run || (changes.status === status && page === 1)) return
+    if (!confirmDiscard('Discard this stop draft and change filters?')) return
+    setNotice(undefined)
+    change({ run: run.id, ...changes, page: null })
+  }
 
   function goToPage(number: number) {
     if (!run || !confirmDiscard('Discard this stop draft and change pages?')) return
@@ -504,7 +539,7 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
         {!run && !!visibleRuns?.length && (
           <div className="actions">
             <p role="alert">This batch is unavailable.</p>
-            <button className="button" onClick={() => change({ run: null, page: null, status: null })}>Open latest batch</button>
+            <button className="button" onClick={() => change({ run: null, page: null, status: null, media_type: null, gps: null })}>Open latest batch</button>
           </div>
         )}
         {visibleRuns?.length === 0 && (
@@ -524,7 +559,7 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
                 <select value={run.id} onChange={(event) => {
                   if (!confirmDiscard('Discard this stop draft and switch batches?')) return
                   setNotice(undefined)
-                  change({ run: event.target.value, page: null, status: null })
+                  change({ run: event.target.value, page: null, status: null, media_type: null, gps: null })
                 }}>
                   {visibleRuns?.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -538,24 +573,21 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
                 {tripScope && <a className="button quiet" href="?view=imports">Show all batches</a>}
               </div>
             </div>
-            <BatchSummary run={run} status={status} onFilter={(state) => {
-              if (state === status && page === 1) return
-              if (!confirmDiscard('Discard this stop draft and change filters?')) return
-              setNotice(undefined)
-              change({ run: run.id, status: state, page: null })
-            }} />
+            <BatchSummary run={run} status={status} mediaType={mediaType} gps={gps} onFilter={changeFilters} />
           </section>
         )}
         {trip.loading && <p role="status" className="muted">Loading trip…</p>}
         {run && trip.data && (
           <div ref={stream} className="review-stream form-stack">
-            {notice?.run === run.id && notice.status === status && notice.page === page && <p role="status" className="success">{notice.message}</p>}
+            {notice?.run === run.id && notice.filters === filters && notice.page === page && <p role="status" className="success">{notice.message}</p>}
             <ReviewQueue
-              key={`${run.id}:${status}:${page}:${refresh}`}
+              key={`${run.id}:${filters}:${page}:${refresh}`}
               run={run}
               trip={trip.data}
               onVisitSaved={trip.reload}
               status={status}
+              mediaType={mediaType}
+              gps={gps}
               page={page}
               nextBatch={nextBatch}
               onPage={goToPage}
@@ -563,7 +595,7 @@ export function ImportsPage({ params, change }: { params: URLSearchParams; chang
                 runs.reload()
                 if (params.toString() !== new URLSearchParams(window.location.search).toString()) return
                 goToPage(number)
-                setNotice({ run: run.id, status, page: number, message })
+                setNotice({ run: run.id, filters, page: number, message })
                 setRefresh((revision) => revision + 1)
               }}
             />

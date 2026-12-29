@@ -19,6 +19,9 @@
 .review-progress progress::-webkit-progress-bar { background: #d6e3d5; }
 .review-progress progress::-webkit-progress-value { background: var(--pine); }
 .review-progress .muted, .review-source-hint { font-size: .86rem; }
+.review-media-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; margin-inline-start: auto; }
+.review-media-filters select { width: auto; min-height: 2.4rem; padding-block: .4rem; font-size: .88rem; }
+.review-media-filters .check { min-height: 2.4rem; cursor: pointer; }
 .review-filter span {
   margin-left: .22rem;
   font-variant-numeric: tabular-nums;
@@ -65,6 +68,7 @@
 }
 
 @media (max-width: 700px) {
+  .review-media-filters { flex-basis: 100%; margin-top: .25rem; }
   .review-stream { scroll-margin-top: .5rem; }
   .review-filter { padding-inline: .55rem; }
   .review-select-bar { padding-inline: .55rem; }

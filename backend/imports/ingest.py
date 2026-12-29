@@ -8,11 +8,13 @@ from django.db import connection, transaction
 from django.utils import timezone
 from PIL import Image
 
+from catalog.media import video_key
 from catalog.models import Photo
 
 from .media import copy_source, media_keys, open_image, with_file_metadata, write_media
 from .models import ImportItem, ImportRun
 from .sources import SourceError
+from .video import write_video
 
 
 IMPORT_LOCK = 0x50494E46
@@ -75,25 +77,33 @@ def ingest_item(run, item, start, end, *, repair_media=False):
 
     try:
         content, checksum = copy_source(item.open_file)
-        with content, open_image(content) as image:
-            item = with_file_metadata(
-                item, image, use_matching_local_date=run.source == ImportRun.Source.TAKEOUT
-            )
-            day = source_day(run, item)
-            if outside_window(day, start, end):
-                return record(run, item, ImportItem.Result.SKIPPED, "Outside the date window.")
-            if day is None and (start is not None or end is not None):
-                item = replace(item, issue=item.issue or "No date to check against the window.")
-
+        with content:
             photo = Photo.objects.filter(sha256=checksum).first()
             thumbnail_key, display_key = media_keys(checksum)
-            if photo and (photo.thumbnail_key, photo.display_key) != (thumbnail_key, display_key):
+            clip_key = video_key(checksum) if item.is_video else ""
+            if photo and (photo.thumbnail_key, photo.display_key, photo.video_key) != (
+                thumbnail_key, display_key, clip_key,
+            ):
                 raise SourceError("The photo storage keys do not match the original.")
-            width, height = write_media(
-                image, thumbnail_key, display_key,
-                existing_size=(photo.width, photo.height) if photo else None,
-                repair=repair_media,
-            )
+            existing = (photo.width, photo.height) if photo else None
+            if item.is_video:
+                width, height = write_video(
+                    content, checksum, thumbnail_key, display_key,
+                    existing_size=existing, repair=repair_media,
+                )
+            else:
+                with open_image(content) as image:
+                    item = with_file_metadata(
+                        item, image, use_matching_local_date=run.source == ImportRun.Source.TAKEOUT
+                    )
+                    if outside_window(source_day(run, item), start, end):
+                        return record(run, item, ImportItem.Result.SKIPPED, "Outside the date window.")
+                    width, height = write_media(
+                        image, thumbnail_key, display_key,
+                        existing_size=existing, repair=repair_media,
+                    )
+            if source_day(run, item) is None and (start is not None or end is not None):
+                item = replace(item, issue=item.issue or "No date to check against the window.")
     except SourceError as error:
         return record(run, item, ImportItem.Result.FAILED, str(error))
     except (
@@ -107,7 +117,8 @@ def ingest_item(run, item, start, end, *, repair_media=False):
         Image.DecompressionBombError,
         Image.DecompressionBombWarning,
     ):
-        return record(run, item, ImportItem.Result.FAILED, "Photo could not be read or saved.")
+        kind = "Video" if item.is_video else "Photo"
+        return record(run, item, ImportItem.Result.FAILED, f"{kind} could not be read or saved.")
 
     with transaction.atomic():
         if photo is not None:
@@ -124,6 +135,7 @@ def ingest_item(run, item, start, end, *, repair_media=False):
             height=height,
             thumbnail_key=thumbnail_key,
             display_key=display_key,
+            video_key=clip_key,
         )
         return record(run, item, ImportItem.Result.IMPORTED, item.issue, photo)
 
