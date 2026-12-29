@@ -1,21 +1,22 @@
-import { CalendarDays, Camera, ChevronRight, Heart, Images, Map, MapPin, Plus, Search, X } from 'lucide-react'
+import { ArrowLeft, CalendarDays, ChevronRight, Heart, Images, Inbox, Map, MapPin, Plus, Route, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDate, tripDates } from './catalog'
-import type { Pin, Trip, TripDetail, Visit } from './catalog'
+import type { Pin, TimelineTrip, Trip, TripDetail, Visit } from './catalog'
 import { pageNumber } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { Gallery } from './Gallery'
 import { SafeTravelMap } from './SafeTravelMap'
 import { useApi, useList } from './useData'
 import './archive.css'
-import './library.css'
 
 const emptyPins: Pin[] = []
 const emptyVisits: Visit[] = []
 
 function scrollToGallery(element: HTMLElement | null) {
-  if (window.matchMedia('(max-width: 860px)').matches) {
-    element?.scrollIntoView({ block: 'start' })
+  if (!element) return
+  const box = element.getBoundingClientRect()
+  if (window.innerWidth <= 860 || box.top < 68 || box.top > window.innerHeight - 180) {
+    element.scrollIntoView({ block: 'start' })
   }
 }
 
@@ -27,10 +28,6 @@ function tripYears(trips: Trip[]) {
     for (let year = start; year <= end; year += 1) years.add(String(year).padStart(4, '0'))
   }
   return Array.from(years).sort().reverse()
-}
-
-interface TimelineTrip extends Trip {
-  cover: string | null
 }
 
 interface TimelineProps {
@@ -45,43 +42,71 @@ interface TimelineProps {
 }
 
 function Timeline({ trips, tripId, visits, visitId, onTrip, onVisit, loading, error }: TimelineProps) {
+  const [search, setSearch] = useState('')
+  const matches = trips.filter(t => t.title.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim()))
+  const active = trips.find(t => t.id === tripId)
   return (
-    <aside className="panel timeline form-stack" aria-label="Trip timeline">
-      <div className="section-heading">
-        <h2>Timeline</h2>
-        {tripId && <button className="button quiet timeline-clear" onClick={() => onTrip(null)}>All trips</button>}
+    <aside className="timeline" aria-label="Trip timeline">
+      <div className="timeline-top">
+        {tripId ? (
+          <div className="section-heading">
+            <button className="button quiet timeline-clear" onClick={() => onTrip(null)}><ArrowLeft size={16} />All trips</button>
+            <a href={'?view=trips&trip=' + tripId}>Edit trip</a>
+          </div>
+        ) : (
+          <>
+            <div className="section-heading"><h2>Trip timeline</h2><span>{trips.length}</span></div>
+            {trips.length > 5 && (
+              <div className="place-search">
+                <Search size={16} aria-hidden="true" />
+                <input aria-label="Search trips" type="search" placeholder="Find a trip…" value={search} onChange={e => setSearch(e.target.value)} />
+              </div>
+            )}
+          </>
+        )}
       </div>
       {loading && <p role="status" className="muted">Loading trips…</p>}
       {error && <p role="alert" className="error">{error}</p>}
-      {!loading && !error && trips.length === 0 && <p className="muted">No trips in this view.</p>}
-      <ol className="timeline-trips">
-        {trips.map((trip) => (
-          <li key={trip.id}>
-            <button className="timeline-trip" aria-pressed={tripId === trip.id} onClick={() => onTrip(trip.id)}>
-              <span className="timeline-trip-icon">
-                {trip.cover
-                  ? <img src={trip.cover} alt="" loading="lazy" />
-                  : <CalendarDays size={20} aria-hidden="true" />}
-              </span>
-              <span className="timeline-trip-details"><strong>{trip.title}</strong><small>{tripDates(trip)}</small></span>
-              <ChevronRight size={16} className="timeline-chevron" aria-hidden="true" />
-            </button>
-            {tripId === trip.id && (
-              <ol className="timeline-stops">
-                {!loading && !error && !visits.length && <li><a className="button quiet" href={'?view=trips&trip=' + trip.id}>Add a stop</a></li>}
-                {visits.map((visit) => (
-                  <li key={visit.id}>
-                    <button className="timeline-stop" aria-pressed={visitId === visit.id} onClick={() => onVisit(visit)}>
-                      <span><strong>{visit.place.name}</strong><small>{formatDate(visit.visited_on)}</small></span>
-                      <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </li>
-        ))}
-      </ol>
+      {active ? (
+        <>
+          <div className="timeline-detail">
+            <h2>{active.title}</h2>
+            <p>{tripDates(active)}</p>
+          </div>
+          <ol className="timeline-stops" key={active.id}>
+            {!loading && !error && !visits.length && <li><a className="button" href={'?view=trips&trip=' + active.id}>Add a stop</a></li>}
+            {visits.map(visit => (
+              <li key={visit.id}>
+                <button className="timeline-stop" aria-pressed={visitId === visit.id} onClick={() => onVisit(visit)}>
+                  <span className="stop-number">{visit.position}</span>
+                  <span className="timeline-trip-details"><strong>{visit.place.name}</strong><small>{formatDate(visit.visited_on)}</small></span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <ol className="timeline-trips">
+          {!loading && !error && !matches.length && <li className="muted">No trips in this view.</li>}
+          {matches.map((trip, i) => (
+            <li key={trip.id}>
+              {(i === 0 || matches[i - 1].start_date.slice(0, 4) !== trip.start_date.slice(0, 4)) && <h3>{trip.start_date.slice(0, 4)}</h3>}
+              <button className="timeline-trip" onClick={() => onTrip(trip.id)}>
+                <span className="timeline-trip-icon">
+                  {trip.cover ? <img src={trip.cover} alt="" decoding="async" loading="lazy" /> : <CalendarDays size={21} aria-hidden="true" />}
+                </span>
+                <span className="timeline-trip-details">
+                  <strong>{trip.title}</strong><small>{tripDates(trip)}</small>
+                  <small className="trip-summary"><Route size={13} aria-hidden="true" />{trip.stop_count} {trip.stop_count === 1 ? 'stop' : 'stops'}
+                    <Images size={13} aria-hidden="true" />{trip.photo_count}</small>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
     </aside>
   )
 }
@@ -98,7 +123,7 @@ function PlaceDirectory({ pins, selected, onSelect }: {
   return (
     <div className="place-directory">
       <div className="place-directory-header">
-        <h3>Places</h3>
+        <h2>Places</h2>
         <div className="place-search">
           <Search size={16} aria-hidden="true" />
           <input aria-label="Search places" placeholder="Search places" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -109,9 +134,9 @@ function PlaceDirectory({ pins, selected, onSelect }: {
           {visible.map((pin) => (
             <li key={pin.id}>
               <button className="button" aria-pressed={selected === pin.id} onClick={() => onSelect(pin.id)}>
-                <MapPin size={15} aria-hidden="true" />
+                {pin.cover ? <img alt="" src={pin.cover} loading="lazy" decoding="async"/> : <MapPin size={17} aria-hidden="true" />}
                 <span className="place-name">{pin.name}</span>
-                <span className="place-count"><Camera size={13} aria-hidden="true" />{pin.photo_count}</span>
+                <span className="place-count">{pin.photo_count}</span>
               </button>
             </li>
           ))}
@@ -137,6 +162,8 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
   const search = params.get('q') ?? ''
   const favorites = params.get('favorite') === '1'
   const oldest = params.get('sort') === 'oldest'
+  const media = params.get('media_type')
+  const mediaFilter = media === 'video' || media === 'photo' ? media : ''
   const searchInput = useRef<HTMLInputElement>(null)
   const focusSearch = useRef(false)
   const libraryAnchor = useRef<HTMLDivElement>(null)
@@ -144,7 +171,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
   const pinQuery = new URLSearchParams()
   if (tripId) pinQuery.set('trip', tripId)
   if (year) pinQuery.set('year', year)
-  const pins = useApi<Pin[]>(`places/map/?${pinQuery}`)
+  const pins = useApi<Pin[]>(`places/map/?covers=1&${pinQuery}`)
   const allTrips = trips.data ?? []
   const visibleTrips = year
     ? allTrips.filter((item) => item.start_date.slice(0, 4) <= year && item.end_date.slice(0, 4) >= year)
@@ -170,6 +197,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
   const query = new URLSearchParams(visitQuery)
   if (visitId) query.set('visit', visitId)
   if (!library || oldest) query.set('sort', 'oldest')
+  if (library && mediaFilter) query.set('media_type', mediaFilter)
   if (library && search) query.set('q', search)
   if (library && favorites) query.set('favorite', 'true')
 
@@ -220,6 +248,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
 
   function chooseTrip(id: string | null) {
     change({ trip: id, place: null, visit: null, page: null })
+    if (!library) document.querySelector('.map-panel')?.scrollIntoView({block: 'nearest'})
   }
 
   const empty = trips.data?.length === 0 && !year && !tripId && !placeId
@@ -236,8 +265,11 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
       </select>
     </label>
   )
-  const clearPlace = () => change({ place: null, visit: null, page: null })
-  const reset = () => change({ trip: null, year: null, place: null, visit: null, page: null, favorite: null, q: null, sort: null })
+  const clearPlace = () => {
+    change({ place: null, visit: null, page: null })
+    if (!library) document.querySelector('.map-panel')?.scrollIntoView({block: 'nearest'})
+  }
+  const reset = () => change({ trip: null, year: null, place: null, visit: null, page: null, favorite: null, q: null, sort: null, media_type: null })
 
   return (
     <>
@@ -248,18 +280,18 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
             <dl className="archive-stats">
               <div><dt>Trips</dt><dd>{tripCount}</dd></div>
               <div><dt>Places</dt><dd>{pins.data.length}</dd></div>
-              <div><dt>Photos</dt><dd>{photoCount}</dd></div>
+              <div><dt>Media</dt><dd>{photoCount}</dd></div>
             </dl>
           )}
         </div>
         {!empty && (
           <div className="actions archive-actions">
             {pending?.run && (
-              <a className="button" href={`?view=imports&run=${pending.run}&status=pending`}>
-                <Camera size={17} aria-hidden="true" />{pending.pending_count} to review
+              <a className="button review-inbox" href={`?view=imports&run=${pending.run}&status=pending`}>
+                <Inbox size={17} aria-hidden="true" />{pending.pending_count} to review
               </a>
             )}
-            <a className="button primary add-trip" href="?view=trips"><Plus size={18} aria-hidden="true" />Add a trip</a>
+            <a className="button primary add-trip" href="?view=trips&new=1"><Plus size={18} aria-hidden="true" />Add a trip</a>
           </div>
         )}
       </header>
@@ -268,18 +300,18 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
           <div>
             <h2>Start with a trip</h2>
             <p>Give it a name and dates, then pin the places you visited. Import your photos and choose which ones belong at each stop.</p>
-            <a className="button primary" href="?view=trips"><Plus size={18} aria-hidden="true" />Add a trip</a>
+            <a className="button primary" href="?view=trips&new=1"><Plus size={18} aria-hidden="true" />Add a trip</a>
           </div>
         </section>
       ) : (
         <>
           <div className="archive-toolbar">
             <div className="view-switch" role="group" aria-label="Archive view">
-              <button aria-pressed={!library} onClick={() => change({ layout: null, page: null, q: null, favorite: null, sort: null })}>
+              <button aria-pressed={!library} onClick={() => change({ layout: null, page: null, q: null, favorite: null, sort: null, media_type: null })}>
                 <Map size={17} aria-hidden="true" />Map
               </button>
-              <button aria-pressed={library} onClick={showLibrary}>
-                <Images size={17} aria-hidden="true" />Photos
+              <button aria-pressed={library} aria-label="Photos" onClick={showLibrary}>
+                <Images size={17} aria-hidden="true" />Photos &amp; videos
               </button>
             </div>
             <div className="archive-filters">
@@ -297,7 +329,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                 {visibleTrips.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
               </select>
             </div>
-            {!library && <button className="button search-trigger" onClick={showLibrary} aria-keyshortcuts="Control+k Meta+k"><Search size={17} aria-hidden="true" />Search photos <kbd>Ctrl K</kbd></button>}
+            {!library && <button className="button search-trigger" aria-label="Search photos" onClick={showLibrary} aria-keyshortcuts="Control+k Meta+k"><Search size={17} aria-hidden="true" /><span>Search photos</span> <kbd>Ctrl K</kbd></button>}
           </div>
           {pins.error && <p role="alert" className="error">{pins.error}</p>}
           {history.error && <p role="alert" className="error">{history.error}</p>}
@@ -316,6 +348,9 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                     placeholder="Search places, trips and captions" />
                   <button className="button primary" aria-label="Search"><Search size={18} aria-hidden="true" /></button>
                 </form>
+                <select aria-label="Media type" value={mediaFilter} onChange={event => change({media_type: event.target.value || null, page: null})}>
+                  <option value="">All media</option><option value="photo">Photos</option><option value="video">Videos</option>
+                </select>
                 <button className="button favorite" aria-pressed={favorites} onClick={() => change({ favorite: favorites ? null : '1', page: null })}>
                   <Heart size={17} fill={favorites ? 'currentColor' : 'none'} aria-hidden="true" />Favorites
                 </button>
@@ -324,7 +359,7 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                   <option value="oldest">Oldest first</option>
                 </select>
               </div>
-              {(activePlace || search || year || tripId || favorites) && (
+              {(activePlace || search || year || tripId || favorites || mediaFilter) && (
                 <div className="actions library-scope">
                   {activePlace && <button className="button" onClick={clearPlace}>{activePlace.name}<X size={15} aria-label="Remove place filter" /></button>}
                   {visitFilter}
@@ -346,21 +381,23 @@ export function ArchivePage({ params, change }: { params: URLSearchParams; chang
                     <a className="button" href={tripId ? '?view=trips&trip=' + encodeURIComponent(tripId) : '?view=trips'}>Manage stops</a>
                   </div>
                 )}
-                {pins.data && pins.data.length > 0 && <PlaceDirectory pins={pins.data} selected={placeId} onSelect={choosePlace} />}
               </section>
               <div className="archive-sidebar">
-                {activePlace && (
+                {activePlace ? (
                   <div ref={galleryAnchor} className="gallery-anchor">
+                    <button type="button" className="button quiet gallery-back" onClick={clearPlace}><ArrowLeft size={16} />{tripId ? 'Back to stops' : 'Trip timeline'}</button>
                     <Gallery key={query.toString()} placeName={activePlace.name} scope={query.toString()} page={page}
                       onExpand={() => change({ layout: 'photos', sort: 'oldest' })} onPage={goToPage} onClose={clearPlace}>
                       {visitFilter}
                     </Gallery>
                   </div>
-                )}
+                ) : (
                 <Timeline trips={timeline.data ?? []} tripId={tripId} visits={visibleVisits} visitId={visitId}
                   loading={timeline.loading || trip.loading} error={timeline.error || trips.error || trip.error}
                   onTrip={chooseTrip} onVisit={(visit) => choosePlace(visit.place.id, visit.id)} />
+                )}
               </div>
+              {pins.data && pins.data.length > 0 && <PlaceDirectory pins={pins.data} selected={placeId} onSelect={choosePlace} />}
             </div>
           )}
         </>

@@ -51,19 +51,23 @@ export function useQueryParams() {
     return () => window.removeEventListener('popstate', sync)
   }, [params])
 
-  const change: ChangeQuery = (changes) => {
-    const next = new URLSearchParams(window.location.search)
-    Object.entries(changes).forEach(([key, value]) => {
-      if (value === null) next.delete(key)
-      else next.set(key, value)
-    })
+  function navigate(next: URLSearchParams) {
     const query = next.toString()
     if (query === new URLSearchParams(window.location.search).toString()) return
     step.current += 1
     window.history.pushState({ pinFrameStep: step.current }, '', query ? `?${query}` : window.location.pathname)
     setParams(next)
   }
-  return { params, change }
+
+  const change: ChangeQuery = (changes) => {
+    const next = new URLSearchParams(window.location.search)
+    Object.entries(changes).forEach(([key, value]) => {
+      if (value === null) next.delete(key)
+      else next.set(key, value)
+    })
+    navigate(next)
+  }
+  return { params, change, navigate }
 }
 
 export function pageNumber(params: URLSearchParams, key = 'page') {
