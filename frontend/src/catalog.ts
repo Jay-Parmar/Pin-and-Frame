@@ -63,7 +63,7 @@ export function tripDates(trip: Trip) {
   return trip.start_date === trip.end_date ? start : `${start} to ${formatDate(trip.end_date)}`
 }
 
-export function photoDate(photo: Photo) {
+export function photoDate(photo: Pick<Photo, 'captured_on' | 'captured_at'>) {
   const date = photo.captured_on ?? photo.captured_at?.slice(0, 10)
   return date ? formatDate(date) : 'Date unknown'
 }
