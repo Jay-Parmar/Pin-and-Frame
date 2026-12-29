@@ -1,30 +1,39 @@
-import { useState } from 'react'
+import { ArrowDown, ArrowUp, CalendarDays, Camera, Copy, MapPin, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, messageFor } from './api'
 import { formatDate, tripDates } from './catalog'
 import type { Place, Trip, TripDetail } from './catalog'
+import { useUnsavedChanges } from './navigation'
 import type { ChangeQuery } from './navigation'
 import { useApi, useList } from './useData'
 import { VisitEditor } from './VisitEditor'
 import './workflow.css'
+import './trips.css'
 
-function TripForm({ trip, onSave }: { trip?: Trip; onSave: (trip: Trip) => void }) {
+function TripForm({ trip, onSave, onCancel, onDirtyChange }: {
+  trip?: TripDetail
+  onSave: (trip: Trip) => void
+  onCancel?: () => void
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [title, setTitle] = useState(trip?.title ?? '')
+  const [start, setStart] = useState(trip?.start_date ?? '')
+  const [end, setEnd] = useState(trip?.end_date ?? '')
+  const dirty = title !== (trip?.title ?? '') || start !== (trip?.start_date ?? '') || end !== (trip?.end_date ?? '')
+  useUnsavedChanges(dirty || busy, onDirtyChange)
+  const dates = trip?.visits.map((visit) => visit.visited_on).sort() ?? []
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const fields = new FormData(event.currentTarget)
     setError('')
     setBusy(true)
     try {
       const saved = await api<Trip>(trip ? `trips/${trip.id}/` : 'trips/', {
         method: trip ? 'PATCH' : 'POST',
-        body: {
-          title: String(fields.get('title')).trim(),
-          start_date: fields.get('start_date'),
-          end_date: fields.get('end_date'),
-        },
+        body: { title: title.trim(), start_date: start, end_date: end },
       })
       onSave(saved)
     } catch (error) {
@@ -36,13 +45,22 @@ function TripForm({ trip, onSave }: { trip?: Trip; onSave: (trip: Trip) => void 
 
   return (
     <form className="form-stack" onSubmit={save}>
-      <label>Trip name<input name="title" defaultValue={trip?.title} maxLength={160} required /></label>
+      <label>Trip name<input name="title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} disabled={busy} required /></label>
       <div className="form-row">
-        <label>Start date<input name="start_date" type="date" defaultValue={trip?.start_date} required /></label>
-        <label>End date<input name="end_date" type="date" defaultValue={trip?.end_date} required /></label>
+        <label>Start date<input name="start_date" type="date" value={start} max={dates[0]} disabled={busy} required onChange={(event) => {
+          setStart(event.target.value)
+          if (!end || (!trip && end === start)) setEnd(event.target.value)
+        }} /></label>
+        <label>End date<input name="end_date" type="date" min={dates.at(-1) ?? start} value={end} onChange={(event) => setEnd(event.target.value)} disabled={busy} required /></label>
       </div>
+      {dates.length > 0 && <p className="muted">Include all stops from {formatDate(dates[0])} to {formatDate(dates[dates.length - 1])}.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="actions"><button className="button primary" disabled={busy}>{busy ? 'Saving…' : trip ? 'Save trip' : 'Create trip'}</button></div>
+      <div className="actions">
+        <button className="button primary" disabled={busy || !title.trim()}>{busy ? 'Saving…' : trip ? 'Save trip' : 'Create trip'}</button>
+        {onCancel && <button type="button" className="button quiet" disabled={busy} onClick={() => {
+          if (!dirty || window.confirm('Discard changes to this trip?')) onCancel()
+        }}>Cancel</button>}
+      </div>
     </form>
   )
 }
@@ -129,10 +147,10 @@ function ImportInstructions({ trip }: { trip: Trip }) {
           </div>
           {dateError && <p role="alert" className="error">{dateError}</p>}
         </fieldset>
-        <p className="muted">Run this from the repo folder with the actual file or folder path.</p>
+        <p className="muted">Run in PowerShell from the repo folder. Replace the sample path with your {source === 'instagram' ? 'export ZIP or folder' : 'photo folder'}.</p>
         {!dateError && <code className="command">{command}</code>}
         <div className="actions">
-          <button className="button primary" disabled={Boolean(dateError)}>Copy command</button>
+          <button className="button primary" disabled={Boolean(dateError)}><Copy size={16} aria-hidden="true" />Copy command</button>
           <a className="button quiet" href={`?view=imports&trip=${encodeURIComponent(trip.id)}`}>Review imports</a>
           {status && <span className="muted" role="status">{status}</span>}
         </div>
@@ -141,17 +159,43 @@ function ImportInstructions({ trip }: { trip: Trip }) {
   )
 }
 
-function TripStops({ trip, onSave }: { trip: TripDetail; onSave: () => void }) {
-  const places = useList<Place>('places/')
+function TripStops({ trip, onSave, dirty, onDirtyChange }: {
+  trip: TripDetail
+  onSave: () => void
+  dirty: boolean
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const [editor, setEditor] = useState<string | null>(null)
+  const places = useList<Place>(editor ? 'places/' : null)
   const [reordering, setReordering] = useState<TripDetail | null>(null)
-  const [orderError, setOrderError] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
   const visit = trip.visits.find((stop) => stop.id === editor)
   const busy = reordering === trip
 
-  function saveStop() {
+  useEffect(() => {
+    if (!editor) return
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.scrollIntoView({ block: 'nearest' })
+  }, [editor])
+
+  function startEdit(id: string) {
+    if (id === editor) return
+    if (dirty && !window.confirm('Discard changes to this stop?')) return
+    setNotice('')
+    setError('')
+    setEditor(id)
+  }
+
+  function savePlace() {
     places.reload()
     onSave()
+  }
+
+  function saveStop() {
+    onSave()
+    setNotice(visit ? 'Stop updated.' : 'Stop added.')
     setEditor(null)
   }
 
@@ -161,18 +205,22 @@ function TripStops({ trip, onSave }: { trip: TripDetail; onSave: () => void }) {
     if (busy || editor || !neighbor) return
 
     const item = trip.visits[index]
-    setOrderError('')
+    const earlier = movingEarlier ? neighbor : item
+    const later = movingEarlier ? item : neighbor
+    setError('')
+    setNotice('')
     setReordering(trip)
     try {
       await api<void>(`trips/${trip.id}/reorder-stops/`, {
         method: 'POST',
         body: {
-          earlier: movingEarlier ? neighbor.id : item.id,
-          later: movingEarlier ? item.id : neighbor.id,
+          earlier: earlier.id, later: later.id,
+          earlier_position: earlier.position, later_position: later.position,
         },
       })
+      setNotice(`${item.place.name} moved to stop ${neighbor.position}.`)
     } catch (error) {
-      setOrderError(messageFor(error))
+      setError(messageFor(error))
     }
     onSave()
   }
@@ -181,48 +229,45 @@ function TripStops({ trip, onSave }: { trip: TripDetail; onSave: () => void }) {
     <section className="panel form-stack workflow-card">
       <div className="section-heading">
         <h2>Stops</h2>
-        <button className="button primary" disabled={busy} onClick={() => setEditor('new')}>Add stop</button>
+        <button className="button primary" disabled={busy || editor === 'new'} onClick={() => startEdit('new')}><Plus size={17} aria-hidden="true" />Add stop</button>
       </div>
       {busy && <p className="muted" role="status">Saving stop order…</p>}
-      {orderError && <p className="error" role="alert">{orderError}</p>}
-      {trip.visits.length ? (
+      {!busy && notice && <p role="status" className="success trip-status">{notice}</p>}
+      {error && <div className="actions"><p className="error" role="alert">{error}</p><button className="button" onClick={() => { setError(''); onSave() }}>Refresh trip</button></div>}
+      {editor && (
+        <div className="inline-editor form-stack workflow-stop-editor">
+          <h3 ref={heading} tabIndex={-1}>{visit ? `Edit ${visit.place.name} stop` : 'Add a stop'}</h3>
+          {places.error && <p role="alert" className="error">{places.error}</p>}
+          <VisitEditor key={editor} trip={trip} places={places.data ?? []} visit={visit} onSave={saveStop}
+            onDirtyChange={onDirtyChange} onPlaceSaved={savePlace} onCancel={() => setEditor(null)} />
+        </div>
+      )}
+      {trip.visits.length > 0 ? (
         <ol className="workflow-stops" role="list" aria-busy={busy}>
           {trip.visits.map((item, index) => (
-            <li key={item.id}>
+            <li key={item.id} className="trip-stop" data-editing={editor === item.id} data-long-order={item.position > 999}>
               <span className="workflow-stop-order" aria-label={`Stop ${item.position}`}>{item.position}</span>
-              <div className="workflow-stop-name"><strong>{item.place.name}</strong><p className="muted">{formatDate(item.visited_on)}</p></div>
+              <div className="workflow-stop-name">
+                <a className="trip-gallery-link" href={`?trip=${trip.id}&place=${item.place.id}&visit=${item.id}`} aria-label={`View photos at ${item.place.name}, stop ${item.position}`}>
+                  <strong>{item.place.name}</strong> <Camera size={14} aria-hidden="true" />
+                </a>
+                <p className="muted">{formatDate(item.visited_on)}</p>
+              </div>
               <div className="workflow-stop-actions">
-                {trip.visits.length > 1 && (
-                  <>
-                    <button
-                      type="button" className="button quiet" aria-label={`Move earlier, ${item.place.name}`}
-                      aria-disabled={busy || Boolean(editor) || index === 0}
-                      onClick={() => moveStop(index, 'earlier')}
-                    >
-                      Move earlier
-                    </button>
-                    <button
-                      type="button" className="button quiet" aria-label={`Move later, ${item.place.name}`}
-                      aria-disabled={busy || Boolean(editor) || index === trip.visits.length - 1}
-                      onClick={() => moveStop(index, 'later')}
-                    >
-                      Move later
-                    </button>
-                  </>
-                )}
-                <button className="button quiet" disabled={busy} onClick={() => setEditor(item.id)} aria-label={`Edit ${item.place.name} stop`}>Edit</button>
+                {trip.visits.length > 1 && <>
+                  <button className="icon-button" aria-disabled={!!editor || busy || index === 0} aria-label={`Move ${item.place.name} up`} onClick={() => moveStop(index, 'earlier')}>
+                    <ArrowUp size={17} aria-hidden="true" />
+                  </button>
+                  <button className="icon-button" aria-disabled={!!editor || busy || index === trip.visits.length - 1} aria-label={`Move ${item.place.name} down`} onClick={() => moveStop(index, 'later')}>
+                    <ArrowDown size={17} aria-hidden="true" />
+                  </button>
+                </>}
+                <button className="button quiet" disabled={busy || editor === item.id} onClick={() => startEdit(item.id)} aria-label={`Edit ${item.place.name} stop`}>Edit</button>
               </div>
             </li>
           ))}
         </ol>
-      ) : <p className="muted">Add your stops here or while reviewing photos.</p>}
-      {editor && (
-        <div className="inline-editor form-stack workflow-stop-editor">
-          <h3>{visit ? `Edit ${visit.place.name} stop` : 'Add a stop'}</h3>
-          {places.error && <p role="alert" className="error">{places.error}</p>}
-          <VisitEditor key={editor} trip={trip} places={places.data ?? []} visit={visit} onSave={saveStop} onCancel={() => setEditor(null)} />
-        </div>
-      )}
+      ) : !editor && <p className="muted">Add your stops here or while reviewing photos.</p>}
     </section>
   )
 }
@@ -232,10 +277,33 @@ export function TripsPage({ params, change }: { params: URLSearchParams; change:
   const trips = useList<Trip>('trips/')
   const trip = useApi<TripDetail>(tripId ? `trips/${encodeURIComponent(tripId)}/` : null)
   const [search, setSearch] = useState('')
+  const [tripDirty, setTripDirty] = useState(false)
+  const [stopDirty, setStopDirty] = useState(false)
+  const [editingTrip, setEditingTrip] = useState(false)
+  const detail = useRef<HTMLDivElement>(null)
   const query = search.trim().toLocaleLowerCase()
-  const visibleTrips = trips.data?.filter((item) => item.title.toLocaleLowerCase().includes(query))
+  const visibleTrips = trips.data?.filter((item) =>
+    item.title.toLocaleLowerCase().includes(query) ||
+    (/^\d{4}$/.test(query) && item.start_date.slice(0, 4) <= query && item.end_date.slice(0, 4) >= query)
+  )
+
+  useEffect(() => {
+    setEditingTrip(false)
+  }, [tripId])
+
+  function selectTrip(id: string | null) {
+    if (id !== tripId) {
+      if ((tripDirty || stopDirty) && !window.confirm('Discard unsaved changes before switching trips?')) return
+      change({ trip: id })
+    }
+    if (window.matchMedia('(max-width: 740px)').matches) {
+      detail.current?.scrollIntoView({ block: 'start' })
+    }
+  }
 
   function onSave(saved: Trip) {
+    setEditingTrip(false)
+    setSearch('')
     trips.reload()
     if (tripId === saved.id) trip.reload()
     else change({ trip: saved.id })
@@ -245,14 +313,14 @@ export function TripsPage({ params, change }: { params: URLSearchParams; change:
     <>
       <div className="page-heading workflow-heading">
         <h1>Trips</h1>
-        {tripId && <button className="button primary" onClick={() => change({ trip: null })}>New trip</button>}
+        {tripId && <button className="button primary" onClick={() => selectTrip(null)}><Plus size={17} aria-hidden="true" />New trip</button>}
       </div>
       <div className="workflow-trip-layout">
         <aside className="panel form-stack workflow-card workflow-trip-index" aria-label="Trip list">
           <h2>Your trips</h2>
           {(trips.data?.length ?? 0) > 1 && (
             <label>Find a trip
-              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name" />
+              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by name or year" />
             </label>
           )}
           {trips.loading && <p role="status" className="muted">Loading trips…</p>}
@@ -263,7 +331,7 @@ export function TripsPage({ params, change }: { params: URLSearchParams; change:
             <ul className="workflow-trip-list" role="list">
               {visibleTrips.map((item) => (
                 <li key={item.id}>
-                  <button type="button" className="workflow-trip-choice" aria-pressed={tripId === item.id} onClick={() => change({ trip: item.id })}>
+                  <button type="button" className="workflow-trip-choice" aria-pressed={tripId === item.id} onClick={() => selectTrip(item.id)}>
                     <strong>{item.title}</strong><span>{tripDates(item)}</span>
                   </button>
                 </li>
@@ -271,8 +339,14 @@ export function TripsPage({ params, change }: { params: URLSearchParams; change:
             </ul>
           )}
         </aside>
-        <div className="stack workflow-trip-detail">
-          {!tripId && <section className="panel form-stack workflow-card"><h2>New trip</h2><TripForm onSave={onSave} /></section>}
+        <div className="stack workflow-trip-detail" ref={detail}>
+          {!tripId && (
+            <section className="panel form-stack workflow-card">
+              <h2>New trip</h2>
+              <p className="muted">Give your trip a name and dates. You can add stops and import photos next.</p>
+              <TripForm onSave={onSave} onDirtyChange={setTripDirty} />
+            </section>
+          )}
           {trip.loading && <p role="status" className="muted">Loading trip…</p>}
           {trip.error && <p role="alert" className="error">{trip.error}</p>}
           {trip.data && (
@@ -281,16 +355,19 @@ export function TripsPage({ params, change }: { params: URLSearchParams; change:
                 <div className="section-heading workflow-trip-title">
                   <div>
                     <h2>{trip.data.title}</h2>
-                    <p className="muted">{tripDates(trip.data)}</p>
+                    <p className="trip-metadata">
+                      <span><CalendarDays size={16} aria-hidden="true" />{tripDates(trip.data)}</span>
+                      <span><MapPin size={16} aria-hidden="true" />{trip.data.visits.length} {trip.data.visits.length === 1 ? 'stop' : 'stops'}</span>
+                    </p>
                   </div>
-                  <a className="button" href={`?trip=${encodeURIComponent(trip.data.id)}`}>View in archive</a>
+                  <div className="actions trip-actions">
+                    <a className="button" href={`?trip=${encodeURIComponent(trip.data.id)}`}>View in archive</a>
+                    {!editingTrip && <button className="button quiet" onClick={() => setEditingTrip(true)}>Edit trip details</button>}
+                  </div>
                 </div>
-                <details className="workflow-disclosure" key={trip.data.id}>
-                  <summary>Edit trip details</summary>
-                  <TripForm trip={trip.data} onSave={onSave} />
-                </details>
+                {editingTrip && <TripForm key={trip.data.id} trip={trip.data} onSave={onSave} onCancel={() => setEditingTrip(false)} onDirtyChange={setTripDirty} />}
               </section>
-              <TripStops key={trip.data.id} trip={trip.data} onSave={trip.reload} />
+              <TripStops key={trip.data.id} trip={trip.data} onSave={trip.reload} dirty={stopDirty} onDirtyChange={setStopDirty} />
               <section className="panel workflow-card workflow-trip-import" aria-label="Import photos">
                 <ImportInstructions key={trip.data.id} trip={trip.data} />
               </section>
