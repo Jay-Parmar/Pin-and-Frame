@@ -82,6 +82,7 @@ function invalidImportDate(value: string) {
 
 function ImportInstructions({ trip }: { trip: Trip }) {
   const [source, setSource] = useState<ImportSource>('instagram')
+  const [repair, setRepair] = useState(false)
   const [status, setStatus] = useState('')
   const [dates, setDates] = useState({ from: '', to: '' })
   const { from, to } = dates
@@ -95,6 +96,7 @@ function ImportInstructions({ trip }: { trip: Trip }) {
     `.\\.venv\\Scripts\\python backend\\manage.py import_photos --source ${source} --trip ${trip.id}`,
     from && `--from-date ${from}`,
     to && `--to-date ${to}`,
+    repair && '--repair-media',
     `'${importPaths[source]}'`,
   ].filter(Boolean).join(' ')
 
@@ -147,6 +149,21 @@ function ImportInstructions({ trip }: { trip: Trip }) {
           </div>
           {dateError && <p role="alert" className="error">{dateError}</p>}
         </fieldset>
+        <div>
+          <label className="check">
+            <input type="checkbox" checked={repair} onChange={(event) => {
+              setRepair(event.target.checked)
+              setStatus('')
+            }} />
+            Check and repair existing photo copies
+          </label>
+          {repair && (
+            <p className="muted">
+              This import also checks saved thumbnails and display copies against matching originals.
+              Damaged copies are rebuilt. Your captions, favorites and assignments stay unchanged.
+            </p>
+          )}
+        </div>
         <p className="muted">Run in PowerShell from the repo folder. Replace the sample path with your {source === 'instagram' ? 'export ZIP or folder' : 'photo folder'}.</p>
         {!dateError && <code className="command">{command}</code>}
         <div className="actions">

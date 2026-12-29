@@ -60,6 +60,16 @@ class TakeoutTests(TestCase):
             (photo,) = takeout_items(self.root)
         self.assertIsNone(photo.longitude)
 
+    def test_videos_are_skipped_without_attaching_sidecar_metadata(self):
+        self.photo("Album", "clip.MOV")
+        self.photo("Album", "summary.txt")
+        self.sidecar("Album", "clip.MOV.json", "clip.MOV", 5)
+        (clip,) = takeout_items(self.root)
+        self.assertTrue(clip.skipped)
+        self.assertEqual(clip.name, "clip.MOV")
+        self.assertIsNone(clip.open_file)
+        self.assertIsNone(clip.longitude)
+
     def test_duplicate_suffix_pairs_with_the_corresponding_sidecar(self):
         self.photo("Album", "photo.jpg")
         self.photo("Album", "photo(1).jpg")

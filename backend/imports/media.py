@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from PIL import ExifTags, Image, ImageOps
 from pillow_heif import register_heif_opener
 
-from catalog.media import DISPLAY_MAX_EDGE, THUMBNAIL_MAX_EDGE, photo_path
+from catalog.media import DISPLAY_MAX_EDGE, THUMBNAIL_MAX_EDGE, copy_issue, photo_path
 
 from .sources import SourceError, coordinates
 
@@ -86,10 +86,13 @@ def with_file_metadata(item, image, *, use_matching_local_date=False):
         tags = ExifTags.Base
         timestamp = camera.get(tags.DateTimeOriginal) or exif.get(tags.DateTimeOriginal)
         offset = camera.get(tags.OffsetTimeOriginal) or exif.get(tags.OffsetTimeOriginal)
-        if not timestamp:
-            timestamp = camera.get(tags.DateTimeDigitized) or exif.get(tags.DateTimeDigitized)
-            offset = camera.get(tags.OffsetTimeDigitized) or exif.get(tags.OffsetTimeDigitized)
         captured_on, captured_at = exif_date(timestamp, offset)
+        if captured_on is None:
+            digitized = camera.get(tags.DateTimeDigitized) or exif.get(tags.DateTimeDigitized)
+            offset = camera.get(tags.OffsetTimeDigitized) or exif.get(tags.OffsetTimeDigitized)
+            captured_on, captured_at = exif_date(digitized, offset)
+            if captured_on or not timestamp:
+                timestamp = digitized
     except EXIF_ERRORS:
         timestamp = captured_on = captured_at = None
     try:
@@ -141,11 +144,22 @@ def write_variant(image, key, max_size, quality):
             temp_path.unlink(missing_ok=True)
 
 
-def write_media(image, thumbnail_key, display_key):
+def write_media(image, thumbnail_key, display_key, *, existing_size=None, repair=False):
+    variants = [(thumbnail_key, THUMBNAIL_MAX_EDGE, 78), (display_key, DISPLAY_MAX_EDGE, 86)]
+    if existing_size is not None:
+        if repair:
+            variants = [v for v in variants if copy_issue(v[0], existing_size, v[1])]
+        else:
+            variants = [v for v in variants if not photo_path(v[0]).is_file()]
+        if not variants:
+            return existing_size
+
     with ImageOps.exif_transpose(image) as oriented:
+        if existing_size is not None and oriented.size != existing_size:
+            raise SourceError("The original dimensions do not match the catalog.")
         has_alpha = "A" in oriented.getbands() or "transparency" in oriented.info
         with oriented.convert("RGBA" if has_alpha else "RGB") as pixels:
             pixels.info.clear()
-            write_variant(pixels, thumbnail_key, THUMBNAIL_MAX_EDGE, 78)
-            write_variant(pixels, display_key, DISPLAY_MAX_EDGE, 86)
+            for key, max_edge, quality in variants:
+                write_variant(pixels, key, max_edge, quality)
             return pixels.size
