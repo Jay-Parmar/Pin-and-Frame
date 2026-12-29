@@ -11,12 +11,25 @@ $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 $originalPassword = $env:POSTGRES_PASSWORD
 $originalKey = $env:PINFRAME_SECRET_KEY
 
+function Test-PinFrameBuildNeeded {
+    $index = 'frontend\dist\index.html'
+    if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { return $true }
+    $built = (Get-Item -LiteralPath $index).LastWriteTimeUtc
+    $inputs = Get-Item -LiteralPath 'frontend\index.html', 'frontend\package.json',
+        'frontend\package-lock.json', 'frontend\tsconfig.json', 'frontend\vite.config.ts'
+    $inputs += Get-ChildItem -LiteralPath 'frontend\src' -File -Recurse
+    foreach ($file in $inputs) {
+        if ($file.LastWriteTimeUtc -gt $built) { return $true }
+    }
+    return $false
+}
+
 Push-Location -LiteralPath $PSScriptRoot
 try {
     if (-not (Test-Path -LiteralPath $python)) {
         throw 'Set up the Python environment first. See docs/local-development.md.'
     }
-    if ($Rebuild -or -not (Test-Path -LiteralPath 'frontend\dist\index.html')) {
+    if ($Rebuild -or (Test-PinFrameBuildNeeded)) {
         if (-not (Test-Path -LiteralPath 'frontend\node_modules\.bin\vite.cmd')) {
             throw 'Install frontend dependencies with npm.cmd --prefix frontend ci.'
         }
