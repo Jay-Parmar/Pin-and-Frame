@@ -6,8 +6,9 @@ Pin & Frame is a personal travel journal with a map, a trip timeline, and photos
 
 ## Where to start
 
+- Check `git status -sb` and `git log -5 --oneline` before editing. If `.handoff/README.md` exists, read it for the local setup, last verified state and open work. Keep that folder out of Git. On a fresh clone, start with [the Windows guide](docs/local-development.md).
+- The journal stack in [MERGE_REQUESTS.md](MERGE_REQUESTS.md) shipped in PR #26. Use the [archive experience plan](docs/plans/2026-12-30-archive-experience.md) and [browser tests](docs/browser-tests.md) for the current map and media workflows.
 - Read [the design](docs/specs/2026-11-22-travelmap-design.md) and [implementation plan](docs/plans/2026-11-23-pin-and-frame-implementation.md) for the app boundaries and PR stack.
-- Use [the Windows guide](docs/local-development.md) for setup, imports, tests, and recovery.
 - The original [handoff](docs/handoff/2026-11-22-handoff.md) records the early options. Deployment is deferred. Recheck current free-tier limits before designing it. The deployment goal is $0 per month with no idle expiration or reset.
 
 ## Working preferences
