@@ -123,6 +123,31 @@ class JournalBrowserTest(LiveServerTestCase):
             await expect(panel.get_by_role("button", name="Point 2")).to_be_visible()
             self.assertTrue(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
+    async def test_find_a_place_in_a_dense_group_with_the_keyboard(self):
+        first = await self.create_stop()
+        for position in range(2, 7):
+            place = await Place.objects.acreate(
+                name="Café terrace" if position == 4 else f"Beach {position}",
+                latitude=10, longitude=5,
+            )
+            await Visit.objects.acreate(
+                trip_id=first.trip_id, place=place, position=position, visited_on=first.visited_on,
+            )
+        async with self.signed_in_page() as page:
+            panel = page.get_by_role("region", name="Travel map")
+            cluster = panel.get_by_role("button", name="6 nearby places")
+            await cluster.click()
+            search = panel.get_by_role("searchbox", name="Search nearby places")
+            await search.fill("waterfall")
+            await expect(panel.get_by_text("No matching places.")).to_be_visible()
+            await search.press("Escape")
+            await expect(cluster).to_be_focused()
+            await cluster.press("Enter")
+            await search.fill("cafe")
+            await expect(panel.get_by_role("button", name="Beach 3")).to_have_count(0)
+            await panel.get_by_role("button", name="Café terrace").click()
+            await expect(page.get_by_role("heading", name="Café terrace")).to_be_visible()
+
     async def test_review_to_a_different_trip_keeps_the_batch_and_resets_the_stop(self):
         original = await self.create_stop()
         photo = await self.import_photo(original)
@@ -143,6 +168,54 @@ class JournalBrowserTest(LiveServerTestCase):
             self.assertEqual(photo.visit_id, visit.pk)
             self.assertEqual(photo.state, Photo.State.APPROVED)
             self.assertTrue(await photo.import_items.filter(run__trip_id=original.trip_id).aexists())
+
+    async def test_compare_with_stop_and_inspect_photos_before_review(self):
+        visit = await self.create_stop()
+        pending = await self.import_photo(visit)
+        other = await Visit.objects.acreate(
+            trip_id=visit.trip_id, place_id=visit.place_id, position=2, visited_on=visit.visited_on,
+        )
+        for n, destination in enumerate([visit, visit, other], 1):
+            await Photo.objects.acreate(
+                sha256=str(n) * 64, width=pending.width, height=pending.height,
+                thumbnail_key=pending.thumbnail_key, display_key=pending.display_key,
+                visit=destination, state=Photo.State.APPROVED, caption=f"Reference {n}",
+            )
+        async with self.signed_in_page() as page:
+            await page.get_by_role("link", name="1 to review").click()
+            selection = page.get_by_label("Select coast.jpg")
+            await selection.check()
+            stop = page.get_by_label("Assign to stop")
+            await stop.select_option(str(visit.pk))
+            compare = page.get_by_role("button", name="Compare photos")
+            await compare.click()
+            dialog = page.get_by_role("dialog", name="Compare with Pier")
+            await expect(dialog.get_by_text("1 of 2", exact=True)).to_be_visible()
+            await page.keyboard.press("ArrowRight")
+            await expect(dialog.get_by_text("2 of 2", exact=True)).to_be_visible()
+            await page.set_viewport_size({"width": 360, "height": 800})
+            await expect(dialog.get_by_role("button", name="Open selected photo")).to_be_visible()
+            self.assertTrue(await dialog.evaluate("d => d.scrollWidth <= d.clientWidth + 1"))
+            await dialog.get_by_role("button", name="Open approved photo").click()
+            preview = page.get_by_role("dialog", name="Photo preview")
+            await preview.get_by_role("button", name="Zoom in").click()
+            zoom = preview.get_by_label("Zoom level")
+            await expect(zoom).to_have_text("150%")
+            await page.keyboard.press("0")
+            await expect(zoom).to_have_text("100%")
+            await page.keyboard.press("+")
+            await expect(zoom).to_have_text("150%")
+            await page.keyboard.press("ArrowLeft")
+            await expect(zoom).to_have_text("100%")
+            await page.keyboard.press("Escape")
+            await expect(dialog.get_by_text("1 of 2", exact=True)).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(dialog).not_to_be_visible()
+            await expect(compare).to_be_focused()
+            await expect(selection).to_be_checked()
+            await expect(stop).to_have_value(str(visit.pk))
+            await pending.arefresh_from_db()
+            self.assertEqual(pending.state, Photo.State.PENDING)
 
     async def test_map_preference_and_year_scoped_cover(self):
         visit = await self.create_stop()
@@ -279,17 +352,22 @@ class JournalBrowserTest(LiveServerTestCase):
 
             await page.get_by_role("link", name="Imports", exact=True).click()
             media = page.get_by_role("combobox", name="Media type")
-            gps = page.get_by_role("checkbox", name="With GPS")
+            gps = page.get_by_role("combobox", name="GPS filter")
             await media.select_option("photo")
             await expect(page.get_by_label("Select coast.jpg")).to_be_visible()
-            await gps.check()
+            await gps.select_option("1")
             await expect(page.get_by_text("No items match these filters.")).to_be_visible()
             await media.select_option("video")
             await expect(page.get_by_label("Select pier.mp4")).to_be_visible()
             await expect(page.get_by_label("Select coast.jpg")).to_have_count(0)
-            await gps.uncheck()
+            await gps.select_option("0")
+            await expect(page.get_by_text("No items match these filters.")).to_be_visible()
+            await page.reload()
+            await expect(gps).to_have_value("0")
             await media.select_option("")
             await expect(page.get_by_label("Select coast.jpg")).to_be_visible()
+            await expect(page.get_by_label("Select pier.mp4")).to_have_count(0)
+            await gps.select_option("")
             await page.get_by_role("button", name="Preview video pier.mp4").click()
             preview = page.get_by_role("dialog", name="Video preview")
             player = preview.locator("video")
@@ -305,6 +383,18 @@ class JournalBrowserTest(LiveServerTestCase):
             }""")
             await player.press("ArrowRight")
             await expect(player).to_be_visible()
+            await preview.get_by_role("button", name="Inspect frame").click()
+            await expect(player).to_have_js_property("paused", True)
+            await expect(player).to_have_js_property("controls", False)
+            await expect(preview.get_by_label("Zoom level")).to_have_text("200%")
+            await page.wait_for_function("() => !document.querySelector('video').seeking")
+            before = await player.evaluate("video => video.currentTime")
+            await preview.get_by_role("button", name="Step forward 0.1 seconds").click()
+            await page.wait_for_function("() => !document.querySelector('video').seeking")
+            self.assertAlmostEqual(await player.evaluate("video => video.currentTime"), before + 0.1, places=2)
+            await preview.get_by_role("button", name="Return to video").click()
+            await expect(player).to_have_js_property("paused", True)
+            await expect(player).to_have_js_property("controls", True)
             await preview.get_by_role("button", name="Close").click()
 
             await page.get_by_label("Select pier.mp4").check()
